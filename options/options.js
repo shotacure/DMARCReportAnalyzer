@@ -21,23 +21,30 @@
   const savedMsg = document.getElementById("saved-msg");
 
   // =========================================================
-  // フォルダ一覧をドロップダウンに追加 (dmarc を含むフォルダのみ)
+  // フォルダ一覧をドロップダウンに追加
+  // パスに "dmarc" を含むフォルダを先頭グループに、それ以外を後続グループにまとめる
   // =========================================================
-  const populateFolders = async () => {
-    const folders = await browser.runtime.sendMessage({ command: "getFolders" });
-
+  const buildGroup = (label, folders) => {
+    const group = document.createElement("optgroup");
+    group.label = label;
     for (const folder of folders) {
-      const value = JSON.stringify({ accountId: folder.accountId, path: folder.path });
+      const opt = document.createElement("option");
+      opt.value = JSON.stringify({ accountId: folder.accountId, path: folder.path });
+      opt.textContent = folder.label;
+      group.appendChild(opt);
+    }
+    return group;
+  };
 
-      const optAr = document.createElement("option");
-      optAr.value = value;
-      optAr.textContent = folder.label;
-      arSelect.appendChild(optAr);
+  const populateFolders = async () => {
+    const folders = await browser.runtime.sendMessage({ command: "getFolders" }) || [];
+    const groups = [
+      [msg("folderGroupDmarc"), folders.filter(f => f.isDmarc)],
+      [msg("folderGroupOther"), folders.filter(f => !f.isDmarc)]
+    ].filter(([, list]) => list.length);
 
-      const optFr = document.createElement("option");
-      optFr.value = value;
-      optFr.textContent = folder.label;
-      frSelect.appendChild(optFr);
+    for (const select of [arSelect, frSelect]) {
+      for (const [label, list] of groups) select.appendChild(buildGroup(label, list));
     }
   };
 

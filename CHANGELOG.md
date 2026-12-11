@@ -5,6 +5,17 @@ All notable changes to **DMARC Report Analyzer** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Empty folder list in Settings** ([#2](https://github.com/shotacure/DMARCReportAnalyzer/issues/2)) —
+  the folder pickers only offered folders whose path contained "dmarc", so
+  accounts that receive reports in e.g. `postmaster` or `reports` had nothing
+  to choose. All folders are now listed, with DMARC-named folders grouped
+  first. Automatic detection still looks only under DMARC-named folders.
+- Folder lookup now falls back to `rootFolder` / `folders.getSubFolders` when
+  the deprecated `MailAccount.folders` is unavailable on newer Thunderbird.
+
 ## [1.1.2] - 2026-08-13
 
 ### Changed
