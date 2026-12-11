@@ -182,6 +182,12 @@
   "hintFrFolder": {
     "message": "Select the IMAP folder where DMARC forensic reports are delivered. Optional."
   },
+  "folderGroupDmarc": {
+    "message": "DMARC folders"
+  },
+  "folderGroupOther": {
+    "message": "Other folders"
+  },
   "tagLegitimate": {
     "message": "✅ Legitimate"
   },

@@ -182,6 +182,12 @@
   "hintFrFolder": {
     "message": "DMARCフォレンジックレポートが配信されるIMAPフォルダを選択してください。任意です。"
   },
+  "folderGroupDmarc": {
+    "message": "DMARC フォルダ"
+  },
+  "folderGroupOther": {
+    "message": "その他のフォルダ"
+  },
   "tagLegitimate": {
     "message": "✅ 正規"
   },

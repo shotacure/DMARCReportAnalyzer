@@ -49,24 +49,43 @@ const saveSettings = async (settings) => {
 };
 
 // =========================================================
-// フォルダ一覧の取得: パスに "dmarc" を含むフォルダのみ返す
+// アカウント直下のフォルダ一覧を取得
+// MailAccount.folders は新しい Thunderbird で非推奨 (MV3 では削除) のため、
+// 空なら rootFolder.subFolders → folders.getSubFolders の順にフォールバックする。
+// =========================================================
+const getTopFolders = async (account) => {
+  if (account.folders?.length) return account.folders;
+  const root = account.rootFolder;
+  if (!root) return [];
+  if (root.subFolders?.length) return root.subFolders;
+  if (root.id && browser.folders?.getSubFolders) {
+    try { return (await browser.folders.getSubFolders(root.id, true)) || []; } catch (e) { return []; }
+  }
+  return [];
+};
+
+const isDmarcPath = (path) => path.toLowerCase().includes("dmarc");
+
+// =========================================================
+// フォルダ一覧の取得: 全フォルダを返す
+// パスに "dmarc" を含むものは isDmarc: true (設定画面で先頭にまとめる)。
+// 自動検出は autoDetectFolders 側で引き続き "dmarc" 配下のみを対象にする。
 // =========================================================
 const getAllFolders = async () => {
   const accounts = await browser.accounts.list();
   const folders = [];
   const walk = (folderList, accountName) => {
     for (const folder of folderList) {
-      if (folder.path.toLowerCase().includes("dmarc")) {
-        folders.push({
-          accountId: folder.accountId, path: folder.path,
-          name: folder.name, accountName,
-          label: `${accountName} - ${folder.path}`
-        });
-      }
+      folders.push({
+        accountId: folder.accountId, path: folder.path,
+        name: folder.name, accountName,
+        label: `${accountName} - ${folder.path}`,
+        isDmarc: isDmarcPath(folder.path)
+      });
       if (folder.subFolders?.length) walk(folder.subFolders, accountName);
     }
   };
-  for (const account of accounts) walk(account.folders, account.name);
+  for (const account of accounts) walk(await getTopFolders(account), account.name);
   return folders;
 };
 
@@ -79,7 +98,7 @@ const autoDetectFolders = async () => {
   const walk = (folderList, accountName, parentIsDmarc) => {
     for (const folder of folderList) {
       const lowerName = folder.name.toLowerCase();
-      const isDmarcFolder = folder.path.toLowerCase().includes("dmarc");
+      const isDmarcFolder = isDmarcPath(folder.path);
       if (parentIsDmarc) {
         if (!detectedAr && (lowerName.includes("aggregate") || lowerName.includes("ar")))
           detectedAr = { accountId: folder.accountId, path: folder.path };
@@ -90,7 +109,7 @@ const autoDetectFolders = async () => {
     }
   };
   for (const account of accounts) {
-    walk(account.folders, account.name, false);
+    walk(await getTopFolders(account), account.name, false);
     if (detectedAr && detectedFr) break;
   }
   return { arFolderId: detectedAr, frFolderId: detectedFr };
@@ -135,7 +154,7 @@ const listMessagesInFolder = async (accountId, path, sinceMs = 0) => {
     }
     return null;
   };
-  const folder = findFolder(account.folders, path);
+  const folder = findFolder(await getTopFolders(account), path);
   if (!folder) return [];
 
   let page = null;
