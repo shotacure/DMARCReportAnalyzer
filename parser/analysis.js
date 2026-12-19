@@ -78,9 +78,11 @@ const Analysis = (() => {
     if (policy.adkim === "r") advices.push({ level: "warn", key: "adviceAdkimRelaxed" });
     if (policy.aspf === "r") advices.push({ level: "warn", key: "adviceAspfRelaxed" });
 
-    // --- 存在しないサブドメインのポリシー np= (RFC 9091) ---
-    // p=reject なのに np 未指定だと、実在しないサブドメインを騙る攻撃に弱い
-    if (p === "reject" && !policy.np) {
+    // --- 存在しないサブドメインのポリシー np= (RFC 9091 / RFC 9989) ---
+    // np 未指定時、存在しないサブドメインには sp が (sp も無ければ p が) 適用される。
+    // そのため実効ポリシー (np → sp → p) が既に reject なら np=reject は冗長で、
+    // 助言するのは sp が reject より弱く np も無い場合のみ。
+    if (p === "reject" && !policy.np && sp !== "reject") {
       advices.push({ level: "warn", key: "adviceNpMissing" });
     }
 

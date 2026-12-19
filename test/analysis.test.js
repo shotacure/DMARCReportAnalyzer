@@ -73,10 +73,36 @@ test("computePolicyAdvice: adkim=r と aspf=r の両方を助言", () => {
   assert.ok(keysOf(a).includes("adviceAspfRelaxed"));
 });
 
-test("computePolicyAdvice: p=reject かつ np 未設定で adviceNpMissing", () => {
+test("computePolicyAdvice: p=reject・sp が弱い・np 未設定で adviceNpMissing", () => {
+  for (const sp of ["none", "quarantine"]) {
+    const a = Analysis.computePolicyAdvice({ deliveredFailCount: 0, rejectCount: 0 },
+      { p: "reject", sp, adkim: "s", aspf: "s", pct: 100, fo: "1", np: "" });
+    assert.ok(keysOf(a).includes("adviceNpMissing"), `sp=${sp}`);
+  }
+});
+
+test("computePolicyAdvice: sp=reject なら np 未設定でも adviceNpMissing は出ない (np は sp にフォールバック, #3)", () => {
   const a = Analysis.computePolicyAdvice({ deliveredFailCount: 0, rejectCount: 0 },
     { p: "reject", sp: "reject", adkim: "s", aspf: "s", pct: 100, fo: "1", np: "" });
-  assert.ok(keysOf(a).includes("adviceNpMissing"));
+  assert.equal(keysOf(a).includes("adviceNpMissing"), false);
+});
+
+test("computePolicyAdvice: sp 未指定 (p にフォールバック) でも adviceNpMissing は出ない", () => {
+  const a = Analysis.computePolicyAdvice({ deliveredFailCount: 0, rejectCount: 0 },
+    { p: "reject", sp: "", adkim: "s", aspf: "s", pct: 100, fo: "1", np: "" });
+  assert.equal(keysOf(a).includes("adviceNpMissing"), false);
+});
+
+test("computePolicyAdvice: np が明示されていれば sp が弱くても adviceNpMissing は出ない", () => {
+  const a = Analysis.computePolicyAdvice({ deliveredFailCount: 0, rejectCount: 0 },
+    { p: "reject", sp: "none", adkim: "s", aspf: "s", pct: 100, fo: "1", np: "reject" });
+  assert.equal(keysOf(a).includes("adviceNpMissing"), false);
+});
+
+test("computePolicyAdvice: p が reject でなければ adviceNpMissing は出ない", () => {
+  const a = Analysis.computePolicyAdvice({ deliveredFailCount: 0, rejectCount: 0 },
+    { p: "quarantine", sp: "none", adkim: "s", aspf: "s", pct: 100, fo: "1", np: "" });
+  assert.equal(keysOf(a).includes("adviceNpMissing"), false);
 });
 
 test("computePolicyAdvice: pct<100 は args に pct を持つ", () => {
