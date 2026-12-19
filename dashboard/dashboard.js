@@ -883,7 +883,7 @@
     section.setAttribute("data-domain", dd.domain);
 
     const pol = dd.policy;
-    const policyStr = `p=${pol.p} sp=${pol.sp} adkim=${pol.adkim} aspf=${pol.aspf} pct=${pol.pct}${pol.fo !== "0" ? ` fo=${pol.fo}` : ""}`;
+    const policyStr = `p=${pol.p} sp=${pol.sp} adkim=${pol.adkim} aspf=${pol.aspf} pct=${pol.pct}${pol.np ? ` np=${pol.np}` : ""}${pol.fo !== "0" ? ` fo=${pol.fo}` : ""}`;
     const health = computeHealthBadge(agg, pol);
 
     const sectionId = `domain-${dd.domain.replace(/[^a-zA-Z0-9]/g, "_")}`;

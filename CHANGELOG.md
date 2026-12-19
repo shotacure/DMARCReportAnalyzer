@@ -5,6 +5,20 @@ All notable changes to **DMARC Report Analyzer** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.4] - 2026-12-19
+
+### Fixed
+- **Redundant `np=reject` advice** ([#3](https://github.com/shotacure/DMARCReportAnalyzer/issues/3)) —
+  the advice fired whenever `p=reject` was published without `np=`, even
+  though non-existent subdomains then fall back to `sp=` (and to `p=` when
+  `sp=` is absent too). It is now shown only when that effective policy is
+  weaker than `reject`, i.e. `sp=` is `none`/`quarantine` and `np=` is absent.
+
+### Changed
+- When the latest report for a domain omits `<np>` from `<policy_published>`
+  (many reporters do), the value from the most recent report that includes it
+  is used, and a published `np=` is now shown in the per-domain policy line.
+
 ## [1.1.3] - 2026-12-12
 
 ### Fixed

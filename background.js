@@ -376,8 +376,15 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
           results.domainDetails = [];
           for (const [domain, domainReports] of byDomain) {
             const latestReport = domainReports.reduce((a, b) => a.dateRange.end > b.dateRange.end ? a : b);
+            // <np> を policy_published に含めないレポーターが多い。最新レポートに無ければ、
+            // np を報告している中で最も新しいレポートの値を補う (未設定との誤認を減らす)。
+            let policy = latestReport.policy;
+            if (!policy.np) {
+              const withNp = domainReports.filter(r => r.policy.np);
+              if (withNp.length) policy = { ...policy, np: withNp.reduce((a, b) => a.dateRange.end > b.dateRange.end ? a : b).policy.np };
+            }
             const dd = {
-              domain, reportCount: domainReports.length, policy: latestReport.policy,
+              domain, reportCount: domainReports.length, policy,
               aggregate: ArParser.aggregateSummaries(domainReports),
               timeSeries: domainReports.map(r => ({ begin: r.dateRange.begin, delivered: r.summary.noneCount, deliveredFail: r.summary.deliveredFailCount, quarantine: r.summary.quarantineCount, reject: r.summary.rejectCount })),
               // ドメインに紐づくフォレンジックレポート
