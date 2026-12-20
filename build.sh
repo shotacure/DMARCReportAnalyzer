@@ -31,6 +31,7 @@ mkdir -p "${STAGE_DIR}/lib"
 
 cp manifest.json               "$STAGE_DIR/"
 cp background.js               "$STAGE_DIR/"
+cp store.js                    "$STAGE_DIR/"
 cp LICENSE                     "$STAGE_DIR/"
 # サードパーティライブラリの情報ファイル
 cp VENDOR.md                  "$STAGE_DIR/"
@@ -43,6 +44,7 @@ cp options/options.js          "${STAGE_DIR}/options/"
 cp parser/ar_parser.js         "${STAGE_DIR}/parser/"
 cp parser/fr_parser.js         "${STAGE_DIR}/parser/"
 cp parser/analysis.js          "${STAGE_DIR}/parser/"
+cp parser/scan_core.js         "${STAGE_DIR}/parser/"
 
 # --- lib ディレクトリ (存在する場合のみ) ---
 if ls lib/*.js 1>/dev/null 2>&1; then

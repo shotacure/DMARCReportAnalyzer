@@ -177,3 +177,6 @@ const FrParser = (() => {
 
   return { parse };
 })();
+
+// Node (テスト) 用エクスポート。ブラウザでは module が未定義のため無視される。
+if (typeof module !== "undefined" && module.exports) module.exports = FrParser;

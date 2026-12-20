@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "__MSG_extensionName__",
-  "version": "1.1.4",
+  "version": "1.2.0",
   "description": "__MSG_extensionDescription__",
   "default_locale": "en",
   "browser_specific_settings": {
@@ -22,12 +22,18 @@
     "accountsRead",
     "storage"
   ],
+  "optional_permissions": [
+    "notifications"
+  ],
   "background": {
     "scripts": [
       "lib/pako.min.js",
       "lib/jszip.min.js",
       "parser/ar_parser.js",
       "parser/fr_parser.js",
+      "parser/analysis.js",
+      "parser/scan_core.js",
+      "store.js",
       "background.js"
     ]
   },

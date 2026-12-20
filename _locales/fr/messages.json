@@ -266,8 +266,11 @@
   "adviceAdkimRelaxed": {
     "message": "DKIM alignment is set to relaxed (adkim=r). Consider strict alignment (adkim=s) for stronger protection."
   },
-  "advicePctPartial": {
-    "message": "Policy is only applied to #1% of messages (pct=#1). If no issues are observed, consider setting pct=100."
+  "adviceTestingMode": {
+    "message": "Test mode is on (t=y): receivers are asked to apply one level below the published policy, so p=#1 is handled as #2. Once the reports look clean, set t=n (or remove the t tag) to enforce p=#1 in full."
+  },
+  "advicePctObsolete": {
+    "message": "pct=#1 is published, but the pct tag was removed from DMARC in RFC 9989. Receivers that follow the new specification ignore it and apply the policy to all messages, while older ones may still apply it to only #1%. Remove pct from the record. If you still need a trial phase, use t=y instead; for full enforcement, leave t out."
   },
   "ipRangeCountLabel": {
     "message": "plages IP"
@@ -386,6 +389,9 @@
   "healthReasonNotReject": {
     "message": "Politique p=#1"
   },
+  "healthReasonTesting": {
+    "message": "Test mode (t=y): p=#1 is applied as #2"
+  },
   "alignNoteSpfMismatch": {
     "message": "SPF non aligné : #1"
   },
@@ -418,5 +424,170 @@
   },
   "adviceNpMissing": {
     "message": "Aucune politique pour les sous-domaines inexistants (np=) n'est définie. Envisagez np=reject pour bloquer l'usurpation de sous-domaines inexistants."
+  },
+  "statusCacheBreakdown": {
+    "message": "#1 from cache, #2 newly read"
+  },
+  "btnFullRescan": {
+    "message": "Full rescan"
+  },
+  "fullRescanHint": {
+    "message": "Ignore the cache and read every message again."
+  },
+  "sectionNotifications": {
+    "message": "New report notifications"
+  },
+  "labelNotify": {
+    "message": "Notify me when a newly arrived report needs attention"
+  },
+  "hintNotify": {
+    "message": "Reports arriving in the aggregate report folder are analyzed right away. A Thunderbird notification is shown when unauthenticated mail was delivered from a source that has never passed DMARC. Notifications are combined: at most one every 6 hours, or one a day when no new source is involved. Turning this on asks for permission to show notifications. Everything stays local."
+  },
+  "notifyPermissionDenied": {
+    "message": "Permission to show notifications was not granted."
+  },
+  "sectionCache": {
+    "message": "Scan cache"
+  },
+  "cacheStats": {
+    "message": "#1 messages cached (about #2 MB)"
+  },
+  "cacheUnavailable": {
+    "message": "The cache is not available in this profile. Every scan reads all messages."
+  },
+  "hintCache": {
+    "message": "Parsed reports are kept on this computer so that a rescan only reads messages it has not seen yet. The cache is rebuilt automatically after an add-on update. Clearing it keeps the history of known senders used for the NEW badges."
+  },
+  "btnClearCache": {
+    "message": "Clear cache"
+  },
+  "msgCacheCleared": {
+    "message": "✓ Cache cleared"
+  },
+  "notifyTitle": {
+    "message": "DMARC: unauthenticated mail was delivered"
+  },
+  "notifyDomainLine": {
+    "message": "#1: #2 message(s) from #3 source(s)"
+  },
+  "notifyDomainLineNew": {
+    "message": "#1: #2 message(s) from #3 source(s), #4 new"
+  },
+  "notifyMoreDomains": {
+    "message": "…and #1 more domain(s)"
+  },
+  "notifyHint": {
+    "message": "Click to open the dashboard."
+  },
+  "tagNew": {
+    "message": "NEW"
+  },
+  "tagNewDesc": {
+    "message": "First seen in the last #1 days. Not observed for this domain before."
+  },
+  "tagNewPartial": {
+    "message": "NEW ×#1"
+  },
+  "tagNewPartialDesc": {
+    "message": "#1 of the IP ranges merged into this row were first seen in the last #2 days."
+  },
+  "sectionNewSenders": {
+    "message": "New Senders"
+  },
+  "newSendersIntro": {
+    "message": "Sources first seen in the last #1 days whose unauthenticated mail was delivered."
+  },
+  "newSendersOthers": {
+    "message": "Also new: #1 legitimate and #2 blocked IP range(s). See the NEW badges in each domain."
+  },
+  "newSendersMore": {
+    "message": "…and #1 more"
+  },
+  "newSendersNoBaseline": {
+    "message": "New-sender detection needs older reports to compare with. It starts once reports from before the last #1 days are known. Scan a longer period once to build that baseline."
+  },
+  "newSourcesChip": {
+    "message": "🆕 #1 new"
+  },
+  "colFirstSeen": {
+    "message": "First Seen"
+  },
+  "sectionImpact": {
+    "message": "Enforcement Preview"
+  },
+  "impactTitleP": {
+    "message": "If you change p=#1 to p=#2"
+  },
+  "impactTitleSp": {
+    "message": "If you change sp=#1 to sp=#2 (subdomains)"
+  },
+  "impactTitleT": {
+    "message": "If you turn off test mode (t=y → t=n): handling goes from #1 to #2"
+  },
+  "impactScopeDomainNote": {
+    "message": "Counts mail sent as the domain itself. Subdomains follow sp."
+  },
+  "impactScopeSubNote": {
+    "message": "Counts mail sent as a subdomain."
+  },
+  "impactVerdictReady": {
+    "message": "Looks safe to tighten: no mail from senders that look legitimate would be affected."
+  },
+  "impactVerdictReview": {
+    "message": "Review first: #1 message(s) authenticate only as another domain and would be affected."
+  },
+  "impactVerdictFix": {
+    "message": "Fix first: #1 message(s) from your known senders fail authentication and would be affected."
+  },
+  "impactVerdictNoData": {
+    "message": "No mail was seen here in this period, so nothing would be affected."
+  },
+  "impactKnownLabel": {
+    "message": "Known senders failing authentication"
+  },
+  "impactKnownDesc": {
+    "message": "These IP ranges also send mail that passes DMARC, so this is most likely your own mail with a DKIM or SPF gap. Fix these before tightening."
+  },
+  "impactUnalignedLabel": {
+    "message": "Authenticated as another domain"
+  },
+  "impactUnalignedDesc": {
+    "message": "DKIM or SPF passes, but for a different domain. Typically a service that sends for you without DKIM set up for your domain, or forwarded mail. Check whether these are senders you use."
+  },
+  "impactUnauthLabel": {
+    "message": "No valid authentication"
+  },
+  "impactUnauthDesc": {
+    "message": "Neither DKIM nor SPF passes for any domain. Most likely spoofing. Stopping this mail is the benefit of the change."
+  },
+  "impactExemptLabel": {
+    "message": "Exempted by receivers"
+  },
+  "impactExemptDesc": {
+    "message": "Receivers overrode the policy for this mail (#1). It would probably still be delivered."
+  },
+  "impactCountToQuarantine": {
+    "message": "#1 message(s) now delivered → spam folder"
+  },
+  "impactCountToReject": {
+    "message": "#1 message(s) → rejected (#2 now delivered, #3 now in spam)"
+  },
+  "impactNoneNote": {
+    "message": "With #1=reject, the same messages would be rejected instead of sent to spam."
+  },
+  "impactSourcesMore": {
+    "message": "+#1 more IP range(s)"
+  },
+  "impactBasis": {
+    "message": "Based on #1 messages in #2 reports over #3 days."
+  },
+  "impactLowData": {
+    "message": "This is a small sample. Check a longer period before changing the policy, because senders that mail only occasionally may be missing."
+  },
+  "impactNpNote": {
+    "message": "Non-existent subdomains follow np=#1. Reports cannot tell them apart from existing subdomains."
+  },
+  "impactCaveat": {
+    "message": "This is an estimate from the reports received. Receivers may apply their own local policy, and forwarded or mailing-list mail can fail for reasons outside your control."
   }
 }

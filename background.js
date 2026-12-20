@@ -1,6 +1,6 @@
 // DMARCReportAnalyzer - background.js
-// バックグラウンドスクリプト: フォルダ内メッセージのスキャン、添付ファイル抽出、
-// レポート解析パイプラインの管理を担当する。
+// バックグラウンドスクリプト: フォルダ内メッセージのスキャン (差分スキャン)、添付ファイル抽出、
+// レポート解析パイプラインの管理、新着レポートの通知 (任意) を担当する。
 // 外部通信は一切行わない。すべての処理はローカルで完結する。
 
 // =========================================================
@@ -11,8 +11,13 @@ const DASHBOARD_PATH = "dashboard/dashboard.html";
 const DEFAULT_SETTINGS = {
   arFolderId: null,
   frFolderId: null,
-  lastScanTime: 0
+  lastScanTime: 0,
+  // 新着レポートの通知 (既定は無効。設定画面で有効にしたときだけ notifications 権限を要求する)
+  notifyNewReports: false
 };
+// 解析結果キャッシュの版。パーサーの出力形式 (CACHE_SCHEMA) か拡張機能のバージョンが
+// 変わるとキャッシュを捨てて読み直す。
+const CACHE_VERSION = `${ScanCore.CACHE_SCHEMA}/${browser.runtime.getManifest().version}`;
 
 // =========================================================
 // スキャン結果のメモリキャッシュ
@@ -23,18 +28,21 @@ let cachedResults = null;
 // =========================================================
 // ツールバーボタンのクリックでダッシュボードをタブで開く
 // 既に開いているタブがあればそちらにフォーカスする
+// autoScan: 開いた直後にスキャンを始める (通知のクリックから開く場合)
 // =========================================================
-browser.browserAction.onClicked.addListener(async () => {
+const openDashboard = async (autoScan = false) => {
   const dashboardUrl = browser.runtime.getURL(DASHBOARD_PATH);
   const tabs = await browser.tabs.query({});
-  const existingTab = tabs.find(t => t.url === dashboardUrl);
+  const existingTab = tabs.find(t => (t.url || "").split("#")[0] === dashboardUrl);
   if (existingTab) {
     await browser.tabs.update(existingTab.id, { active: true });
     await browser.windows.update(existingTab.windowId, { focused: true });
+    if (autoScan) browser.runtime.sendMessage({ type: "requestScan" }).catch(() => {});
   } else {
-    await browser.tabs.create({ url: dashboardUrl });
+    await browser.tabs.create({ url: dashboardUrl + (autoScan ? "#scan" : "") });
   }
-});
+};
+browser.browserAction.onClicked.addListener(() => openDashboard());
 
 // =========================================================
 // 設定の読み書き
@@ -176,8 +184,9 @@ const listMessagesInFolder = async (accountId, path, sinceMs = 0) => {
 // =========================================================
 // スキャン進捗を dashboard へ通知 (受信側がいなくてもエラーにしない)
 // =========================================================
-const notifyProgress = (phase, done, total) => {
-  browser.runtime.sendMessage({ type: "scanProgress", phase, done, total }).catch(() => {});
+// cached / parsed: キャッシュから復元した件数 / 新たに読み取った件数
+const notifyProgress = (phase, done, total, cached, parsed) => {
+  browser.runtime.sendMessage({ type: "scanProgress", phase, done, total, cached, parsed }).catch(() => {});
 };
 
 // =========================================================
@@ -241,13 +250,299 @@ const decompressGzip = (arrayBuffer) => {
 };
 
 // =========================================================
+// スキャンと新着処理の直列化
+// どちらも同じキャッシュと送信元履歴を読み書きするので、同時には走らせない。
+// =========================================================
+let exclusiveQueue = Promise.resolve();
+const runExclusive = (fn) => {
+  const p = exclusiveQueue.then(fn, fn);
+  exclusiveQueue = p.catch(() => {});
+  return p;
+};
+
+// =========================================================
+// メッセージ 1 通の読み取り (添付の取得 → 解凍 → 解析)
+// 結果 (outcome) の形式は ScanCore を参照。例外は { error } にして返す。
+// =========================================================
+const readArMessage = async (msg) => {
+  try {
+    const attachments = await extractReportAttachments(msg.id);
+    if (attachments.length === 0) return { noAttachment: true, issues: [], reports: [] };
+    const outcome = { noAttachment: false, issues: [], reports: [] };
+    for (const att of attachments) {
+      let xmlTexts;
+      try { xmlTexts = await decompressAttachment(att); }
+      catch (decompErr) { outcome.issues.push({ cat: "decompressFailed", attachment: att.name, error: decompErr.message || decompErr.toString() }); continue; }
+      if (xmlTexts.length === 0) { outcome.issues.push({ cat: "unknownFormat", attachment: att.name, contentType: att.contentType }); continue; }
+      for (const xml of xmlTexts) {
+        try { outcome.reports.push(ArParser.parse(xml)); }
+        catch (parseErr) { outcome.issues.push({ cat: "parseFailed", attachment: att.name, error: parseErr.message }); }
+      }
+    }
+    return outcome;
+  } catch (e) { return { error: e.toString() }; }
+};
+
+const readFrMessage = async (msg) => {
+  try {
+    const full = await browser.messages.getFull(msg.id);
+    return { headers: full.headers || {} };
+  } catch (e) { return { error: e.toString() }; }
+};
+
+const msgTime = (msg) => msg.date ? msg.date.getTime() : null;
+
+// =========================================================
+// フォルダ 1 つのスキャン (差分スキャン)
+// キャッシュにあるメッセージは保存済みの結果を復元し、無いものだけ読み取って保存する。
+// items にはフォルダ内の順で { msg, outcome } を積む (途中で失敗しても積んだ分は残る)。
+// =========================================================
+const CACHE_WRITE_BATCH = 50;
+const scanFolder = async ({ kind, phase, folderId, sinceMs, useCache, read, pack, unpack, items, stats }) => {
+  const listed = await listMessagesInFolder(folderId.accountId, folderId.path, sinceMs);
+  const messages = listed.filter(m => ScanCore.inPeriod(m, sinceMs));
+  const keys = messages.map(m => ScanCore.messageKey(kind, m));
+  const cached = useCache ? await Store.getMessages(keys) : new Map();
+  const fresh = [];
+  stats.total = messages.length;
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i], key = keys[i];
+    let outcome = null;
+    if (key && cached.has(key)) {
+      // 壊れたエントリは読み直しにフォールバック
+      try { outcome = unpack(cached.get(key)); stats.cached++; } catch (e) { outcome = null; }
+    }
+    if (!outcome) {
+      outcome = await read(msg);
+      stats.parsed++;
+      const value = key ? pack(outcome) : null;
+      if (value) fresh.push({ k: key, d: msgTime(msg) || 0, v: value });
+      if (fresh.length >= CACHE_WRITE_BATCH) await Store.putMessages(fresh.splice(0));
+    }
+    items.push({ msg: { id: msg.id, date: msgTime(msg), subject: msg.subject }, outcome });
+    const doneCount = i + 1;
+    if (doneCount % 25 === 0 || doneCount === messages.length) notifyProgress(phase, doneCount, messages.length, stats.cached, stats.parsed);
+  }
+  await Store.putMessages(fresh);
+};
+
+// =========================================================
+// スキャン本体
+// =========================================================
+const scanReports = async (request) => {
+  let settings = await getSettings();
+  settings = await resolveFolders(settings);
+  const sinceMs = request.since || 0;
+  const sinceDays = request.sinceDay || 0;
+  // 前期比較用: 今期と同じ幅の前期も一緒にスキャン
+  // 例: 1か月選択 → 2か月前までスキャンして今期/前期に分離
+  const periodMs = sinceDays > 0 ? sinceDays * 24 * 60 * 60 * 1000 : 0;
+  const previousSinceMs = (sinceMs > 0 && periodMs > 0) ? sinceMs - periodMs : 0;
+  const scanSinceMs = previousSinceMs > 0 ? previousSinceMs : sinceMs;
+  // noCache: キャッシュを読まずに全メッセージを読み直す (結果は上書き保存する)
+  const useCache = !request.noCache;
+  const now = Date.now();
+
+  await Store.ensureVersion(CACHE_VERSION);
+
+  const arItems = [], frItems = [];
+  const scanStats = { ar: { total: 0, cached: 0, parsed: 0 }, fr: { total: 0, cached: 0, parsed: 0 } };
+  let arFolderError = null, frFolderError = null;
+
+  // 集約レポートフォルダのスキャン (今期 + 前期)
+  if (settings.arFolderId) {
+    try {
+      await scanFolder({
+        kind: "ar", phase: "aggregate", folderId: settings.arFolderId, sinceMs: scanSinceMs, useCache,
+        read: readArMessage, pack: ScanCore.packAr, unpack: ScanCore.unpackAr, items: arItems, stats: scanStats.ar
+      });
+    } catch (e) { arFolderError = e.toString(); }
+  }
+
+  // フォレンジックレポートフォルダのスキャン (今期のみ)
+  if (settings.frFolderId) {
+    try {
+      await scanFolder({
+        kind: "fr", phase: "forensic", folderId: settings.frFolderId, sinceMs, useCache,
+        read: readFrMessage, pack: ScanCore.packFr, unpack: ScanCore.unpackFr, items: frItems, stats: scanStats.fr
+      });
+    } catch (e) { frFolderError = e.toString(); }
+  }
+
+  const history = await Store.getSenders(now);
+  const { results, senderUpdates } = ScanCore.assemble({ arItems, frItems, arFolderError, frFolderError, sinceMs, sinceDays, history, now });
+  await Store.putSenders(senderUpdates);
+  await Store.prune();
+
+  // キャッシュから復元した件数 / 新たに読み取った件数 (表示用。分析結果には影響しない)
+  results.scanStats = scanStats;
+
+  // getSettings し直す: スキャン中に設定画面で変更された値を上書きしない
+  await saveSettings({ ...(await getSettings()), arFolderId: settings.arFolderId, frFolderId: settings.frFolderId, lastScanTime: now });
+  cachedResults = results;
+  return results;
+};
+
+// =========================================================
+// 新着レポートの通知 (任意機能。設定画面で有効にした場合のみ動く)
+//
+// 集約レポートフォルダに届いたメールをその場で解析し (結果はキャッシュに入るので
+// 次回のスキャンが速くなる)、「DMARC 認証に成功したことのない送信元から、
+// 認証失敗のまま配送されたメール」があれば Thunderbird の通知を出す。
+// 通知の乱発を防ぐため:
+//   - 同じ通知 ID を使い回す (溜まらず、常に最新の 1 件に置き換わる)
+//   - 届いた直後は NOTIFY_BATCH_MS 待って、同時に届いた複数のレポートを 1 件にまとめる
+//   - 新規送信元を含む場合でも NOTIFY_COOLDOWN_MS に 1 回まで
+//   - 既知の送信元だけの場合 (p=none で慢性的に届く状態など) は NOTIFY_CHRONIC_MS に 1 回まで
+// 抑制中に溜まった分は次の通知に合算する。
+// =========================================================
+const NOTIFY_STATE_KEY = "dmarcraNotifyState";
+const NOTIFICATION_ID = "dmarcra-attention";
+const NOTIFY_BATCH_MS = 30 * 1000;
+const NOTIFY_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+const NOTIFY_CHRONIC_MS = 24 * 60 * 60 * 1000;
+const NOTIFY_MAX_DOMAINS = 3;
+const NOTIFY_SOURCE_CAP = 500;
+
+let notifyTimer = null;
+let notifyClickRegistered = false;
+// このセッションで新着処理済みのレポート (同じレポートが複数のメールで届いても二重に数えない)
+const arrivedReportKeys = new Set();
+
+const getNotifyState = async () => {
+  const data = await browser.storage.local.get(NOTIFY_STATE_KEY);
+  return { lastNotifiedAt: 0, pending: {}, ...(data[NOTIFY_STATE_KEY] || {}) };
+};
+const saveNotifyState = (state) => browser.storage.local.set({ [NOTIFY_STATE_KEY]: state });
+
+// notifications は任意権限。許可されるまで browser.notifications は存在しない。
+const ensureNotificationClickHandler = () => {
+  if (notifyClickRegistered || !browser.notifications) return;
+  browser.notifications.onClicked.addListener((id) => {
+    if (id !== NOTIFICATION_ID) return;
+    browser.notifications.clear(id);
+    openDashboard(true).catch(() => {});
+  });
+  notifyClickRegistered = true;
+};
+
+const scheduleNotifyFlush = (delayMs) => {
+  if (notifyTimer) clearTimeout(notifyTimer);
+  notifyTimer = setTimeout(() => { notifyTimer = null; flushNotification().catch(e => console.error("DMARCReportAnalyzer: notification failed:", e)); }, delayMs);
+};
+
+const fill = (key, ...args) => {
+  let text = browser.i18n.getMessage(key) || key;
+  args.forEach((v, i) => { text = text.replaceAll(`#${i + 1}`, String(v)); });
+  return text;
+};
+
+const flushNotification = async () => {
+  const state = await getNotifyState();
+  const domains = Object.entries(state.pending);
+  if (domains.length === 0) return;
+  const settings = await getSettings();
+  // 無効化された / 権限が取り消された場合は溜めた分を捨てる
+  if (!settings.notifyNewReports || !browser.notifications) { await saveNotifyState({ ...state, pending: {} }); return; }
+
+  const now = Date.now();
+  const hasNew = domains.some(([, p]) => p.newSources.length > 0);
+  const wait = state.lastNotifiedAt + (hasNew ? NOTIFY_COOLDOWN_MS : NOTIFY_CHRONIC_MS) - now;
+  if (wait > 0) { scheduleNotifyFlush(wait); return; }
+
+  domains.sort((a, b) => (b[1].newSources.length - a[1].newSources.length) || (b[1].messages - a[1].messages));
+  const lines = domains.slice(0, NOTIFY_MAX_DOMAINS).map(([domain, p]) => p.newSources.length > 0
+    ? fill("notifyDomainLineNew", domain, p.messages.toLocaleString(), p.sources.length.toLocaleString(), p.newSources.length.toLocaleString())
+    : fill("notifyDomainLine", domain, p.messages.toLocaleString(), p.sources.length.toLocaleString()));
+  if (domains.length > NOTIFY_MAX_DOMAINS) lines.push(fill("notifyMoreDomains", domains.length - NOTIFY_MAX_DOMAINS));
+  lines.push(fill("notifyHint"));
+
+  ensureNotificationClickHandler();
+  await browser.notifications.create(NOTIFICATION_ID, {
+    type: "basic",
+    iconUrl: browser.runtime.getURL("images/icon.svg"),
+    title: fill("notifyTitle"),
+    message: lines.join("\n")
+  });
+  await saveNotifyState({ lastNotifiedAt: now, pending: {} });
+};
+
+const queueNotification = async (attention) => {
+  const state = await getNotifyState();
+  const addUnique = (list, values) => { for (const v of values) if (list.length < NOTIFY_SOURCE_CAP && !list.includes(v)) list.push(v); };
+  for (const a of attention) {
+    const p = state.pending[a.domain] || (state.pending[a.domain] = { messages: 0, sources: [], newSources: [] });
+    p.messages += a.messages;
+    addUnique(p.sources, a.sources);
+    addUnique(p.newSources, a.newSources);
+  }
+  await saveNotifyState(state);
+  scheduleNotifyFlush(NOTIFY_BATCH_MS);
+};
+
+// 新着メッセージを解析してキャッシュと送信元履歴に取り込み、要注意なら通知を予約する
+const processNewReports = async (messages) => {
+  await Store.ensureVersion(CACHE_VERSION);
+  const keys = messages.map(m => ScanCore.messageKey("ar", m));
+  const cached = await Store.getMessages(keys);
+  const items = [], fresh = [];
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i], key = keys[i];
+    if (key && cached.has(key)) continue; // 既にスキャン済み
+    const outcome = await readArMessage(msg);
+    const value = key ? ScanCore.packAr(outcome) : null;
+    if (value) fresh.push({ k: key, d: msgTime(msg) || 0, v: value });
+    for (const report of (outcome.reports || [])) {
+      if (arrivedReportKeys.has(report.reportKey)) continue;
+      arrivedReportKeys.add(report.reportKey);
+      items.push({ report, time: msgTime(msg) || 0 });
+    }
+  }
+  await Store.putMessages(fresh);
+  if (items.length === 0) return;
+
+  // 判定は「このレポートを取り込む前」の履歴で行い、その後で履歴を更新する
+  const history = await Store.getSenders(Date.now());
+  const attention = Analysis.evaluateAttention(items, history, ArParser.toIpRange);
+  await Store.putSenders(Analysis.mergeSenderHistory(history, Analysis.collectSenders(items, ArParser.toIpRange).seen));
+  if (attention.length > 0) await queueNotification(attention);
+};
+
+const onNewMail = async (folder, messageList) => {
+  try {
+    const settings = await getSettings();
+    const ar = settings.arFolderId;
+    if (!settings.notifyNewReports || !ar) return;
+    if (folder.accountId !== ar.accountId || folder.path !== ar.path) return;
+    const messages = [...messageList.messages];
+    let page = messageList;
+    while (page.id) { page = await browser.messages.continueList(page.id); messages.push(...page.messages); }
+    if (messages.length === 0) return;
+    await runExclusive(() => processNewReports(messages));
+  } catch (e) { console.error("DMARCReportAnalyzer: new-report check failed:", e); }
+};
+
+// TB 121+ は第 2 引数 true で特殊フォルダ (アーカイブ等) も監視できる。
+// 対応していないバージョンでは引数エラーになるので、通常フォルダのみの監視にフォールバックする。
+try { browser.messages.onNewMailReceived.addListener(onNewMail, true); }
+catch (e) { browser.messages.onNewMailReceived.addListener(onNewMail); }
+
+ensureNotificationClickHandler();
+if (browser.permissions?.onAdded) browser.permissions.onAdded.addListener(() => ensureNotificationClickHandler());
+// 前回のセッションで通知しきれなかった分があれば引き継ぐ
+getNotifyState().then(state => { if (Object.keys(state.pending).length > 0) scheduleNotifyFlush(NOTIFY_BATCH_MS); }).catch(() => {});
+
+// =========================================================
 // メッセージハンドラ
 // =========================================================
 browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  // background 自身が送る進捗通知などは対象外
+  if (!request || !request.command) return false;
   const handle = async () => {
     switch (request.command) {
       case "getSettings": return await getSettings();
-      case "saveSettings": await saveSettings(request.settings); return { success: true };
+      // 渡された項目だけを更新する (設定画面はフォルダだけを送ってくる)
+      case "saveSettings": await saveSettings({ ...(await getSettings()), ...request.settings }); return { success: true };
       case "getFolders": return await getAllFolders();
       case "autoDetectFolders": return await autoDetectFolders();
       case "resolveSettings": {
@@ -255,155 +550,24 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
         return await resolveFolders(settings);
       }
       case "getLastResults": return cachedResults;
+      case "scanReports": return await runExclusive(() => scanReports(request));
 
-      case "scanReports": {
-        let settings = await getSettings();
-        settings = await resolveFolders(settings);
-        const sinceMs = request.since || 0;
-        const sinceDays = request.sinceDay || 0;
-        // 前期比較用: 今期と同じ幅の前期も一緒にスキャン
-        // 例: 1か月選択 → 2か月前までスキャンして今期/前期に分離
-        const periodMs = sinceDays > 0 ? sinceDays * 24 * 60 * 60 * 1000 : 0;
-        const previousSinceMs = (sinceMs > 0 && periodMs > 0) ? sinceMs - periodMs : 0;
-        const scanSinceMs = previousSinceMs > 0 ? previousSinceMs : sinceMs;
+      // キャッシュの状況 (設定画面の表示用)
+      case "getCacheStats":
+        await Store.ensureVersion(CACHE_VERSION);
+        return await Store.stats();
+      // 解析結果キャッシュを消去する。送信元の履歴 (初出日時) は残す。
+      case "clearCache":
+        await runExclusive(() => Store.clearMessages());
+        return await Store.stats();
 
-        const results = { ar: [], fr: [], errors: [] };
-        const arPrevious = []; // 前期の集約レポート
-        const seenKeys = new Set();
-        results.scanPeriodDays = sinceDays;
-        results.issues = { noAttachment: [], decompressFailed: [], parseFailed: [], incompleteReport: [], unknownFormat: [] };
-
-        // 集約レポートフォルダのスキャン
-        if (settings.arFolderId) {
-          try {
-            const { accountId, path } = settings.arFolderId;
-            const messages = await listMessagesInFolder(accountId, path, scanSinceMs);
-            const arTotal = messages.length;
-            let arProcessed = 0;
-            for (const msg of messages) {
-              arProcessed++;
-              if (arProcessed % 25 === 0 || arProcessed === arTotal) notifyProgress("aggregate", arProcessed, arTotal);
-              if (scanSinceMs > 0 && msg.date && msg.date.getTime() < scanSinceMs) continue;
-              try {
-                const attachments = await extractReportAttachments(msg.id);
-                if (attachments.length === 0) {
-                  results.issues.noAttachment.push({ messageId: msg.id, date: msg.date?.toISOString(), subject: msg.subject, folder: "aggregate" });
-                  continue;
-                }
-                for (const att of attachments) {
-                  let xmlTexts;
-                  try { xmlTexts = await decompressAttachment(att); }
-                  catch (decompErr) { results.issues.decompressFailed.push({ messageId: msg.id, date: msg.date?.toISOString(), subject: msg.subject, attachment: att.name, error: decompErr.message || decompErr.toString() }); continue; }
-                  if (xmlTexts.length === 0) { results.issues.unknownFormat.push({ messageId: msg.id, date: msg.date?.toISOString(), subject: msg.subject, attachment: att.name, contentType: att.contentType }); continue; }
-                  for (const xml of xmlTexts) {
-                    try {
-                      const report = ArParser.parse(xml);
-                      if (!seenKeys.has(report.reportKey)) {
-                        seenKeys.add(report.reportKey);
-                        // メッセージ日時で今期/前期に分類
-                        const msgTime = msg.date ? msg.date.getTime() : 0;
-                        const isCurrent = sinceMs === 0 || msgTime >= sinceMs;
-                        if (isCurrent) {
-                          results.ar.push(report);
-                        } else {
-                          arPrevious.push(report);
-                        }
-                        if (report.warnings.length > 0) results.issues.incompleteReport.push({ messageId: msg.id, date: msg.date?.toISOString(), subject: msg.subject, reportKey: report.reportKey, reporter: report.reporter.orgName, domain: report.policy.domain, warningCount: report.warnings.length, warnings: report.warnings });
-                      }
-                    } catch (parseErr) { results.issues.parseFailed.push({ messageId: msg.id, date: msg.date?.toISOString(), subject: msg.subject, attachment: att.name, error: parseErr.message }); }
-                  }
-                }
-              } catch (e) { results.errors.push({ messageId: msg.id, subject: msg.subject, error: e.toString() }); }
-            }
-          } catch (e) { results.errors.push({ folder: "aggregate", error: e.toString() }); }
-        }
-
-        // フォレンジックレポートフォルダのスキャン (今期のみ)
-        if (settings.frFolderId) {
-          try {
-            const { accountId, path } = settings.frFolderId;
-            const messages = await listMessagesInFolder(accountId, path, sinceMs);
-            const frTotal = messages.length;
-            let frProcessed = 0;
-            for (const msg of messages) {
-              frProcessed++;
-              if (frProcessed % 25 === 0 || frProcessed === frTotal) notifyProgress("forensic", frProcessed, frTotal);
-              if (sinceMs > 0 && msg.date && msg.date.getTime() < sinceMs) continue;
-              try {
-                const full = await browser.messages.getFull(msg.id);
-                const report = FrParser.parse(msg.id, msg.date?.toISOString(), msg.subject, full.headers || {});
-                if (!seenKeys.has(report.reportKey)) {
-                  seenKeys.add(report.reportKey);
-                  results.fr.push(report);
-                  if (report.warnings.length > 0) results.issues.incompleteReport.push({ messageId: msg.id, date: msg.date?.toISOString(), subject: msg.subject, reportKey: report.reportKey, reporter: "(forensic)", domain: report.reportedDomain, warningCount: report.warnings.length, warnings: report.warnings });
-                }
-              } catch (e) { results.errors.push({ messageId: msg.id, subject: msg.subject, error: e.toString() }); }
-            }
-          } catch (e) { results.errors.push({ folder: "forensic", error: e.toString() }); }
-        }
-
-        results.issuesSummary = {
-          noAttachment: results.issues.noAttachment.length, decompressFailed: results.issues.decompressFailed.length,
-          parseFailed: results.issues.parseFailed.length, incompleteReport: results.issues.incompleteReport.length,
-          unknownFormat: results.issues.unknownFormat.length,
-          totalIssues: results.issues.noAttachment.length + results.issues.decompressFailed.length + results.issues.parseFailed.length + results.issues.incompleteReport.length + results.issues.unknownFormat.length,
-          fatalErrors: results.errors.length
-        };
-
-        if (results.ar.length > 0) {
-          results.aggregate = ArParser.aggregateSummaries(results.ar);
-
-          // 前期の集約サマリー (比較用)
-          if (arPrevious.length > 0) {
-            results.previousAggregate = ArParser.aggregateSummaries(arPrevious);
-          }
-
-          // フォレンジックレポートをドメイン別にグループ化
-          const frByDomain = new Map();
-          for (const fr of results.fr) {
-            const d = (fr.reportedDomain || "").toLowerCase();
-            if (!frByDomain.has(d)) frByDomain.set(d, []);
-            frByDomain.get(d).push(fr);
-          }
-
-          const byDomain = new Map();
-          for (const r of results.ar) { const d = r.policy.domain; if (!byDomain.has(d)) byDomain.set(d, []); byDomain.get(d).push(r); }
-
-          // 前期レポートもドメイン別にグループ化
-          const prevByDomain = new Map();
-          for (const r of arPrevious) { const d = r.policy.domain; if (!prevByDomain.has(d)) prevByDomain.set(d, []); prevByDomain.get(d).push(r); }
-
-          results.domainDetails = [];
-          for (const [domain, domainReports] of byDomain) {
-            const latestReport = domainReports.reduce((a, b) => a.dateRange.end > b.dateRange.end ? a : b);
-            // <np> を policy_published に含めないレポーターが多い。最新レポートに無ければ、
-            // np を報告している中で最も新しいレポートの値を補う (未設定との誤認を減らす)。
-            let policy = latestReport.policy;
-            if (!policy.np) {
-              const withNp = domainReports.filter(r => r.policy.np);
-              if (withNp.length) policy = { ...policy, np: withNp.reduce((a, b) => a.dateRange.end > b.dateRange.end ? a : b).policy.np };
-            }
-            const dd = {
-              domain, reportCount: domainReports.length, policy,
-              aggregate: ArParser.aggregateSummaries(domainReports),
-              timeSeries: domainReports.map(r => ({ begin: r.dateRange.begin, delivered: r.summary.noneCount, deliveredFail: r.summary.deliveredFailCount, quarantine: r.summary.quarantineCount, reject: r.summary.rejectCount })),
-              // ドメインに紐づくフォレンジックレポート
-              forensicReports: frByDomain.get(domain.toLowerCase()) || []
-            };
-            // ドメイン別の前期サマリー
-            const prevReports = prevByDomain.get(domain);
-            if (prevReports && prevReports.length > 0) {
-              dd.previousAggregate = ArParser.aggregateSummaries(prevReports);
-            }
-            results.domainDetails.push(dd);
-          }
-          results.domainDetails.sort((a, b) => b.aggregate.totalCount - a.aggregate.totalCount);
-        }
-
-        settings.lastScanTime = Date.now();
-        await saveSettings(settings);
-        cachedResults = results;
-        return results;
+      // 新着レポート通知の有効/無効。権限の要求は設定画面側 (ユーザー操作の中) で行う。
+      case "setNotifications": {
+        const enabled = !!request.enabled;
+        await saveSettings({ ...(await getSettings()), notifyNewReports: enabled });
+        if (enabled) ensureNotificationClickHandler();
+        else await saveNotifyState({ ...(await getNotifyState()), pending: {} });
+        return { success: true };
       }
 
       default: return { error: `Unknown command: ${request.command}` };

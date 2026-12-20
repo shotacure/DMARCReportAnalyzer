@@ -1,6 +1,7 @@
 // DMARCReportAnalyzer - parser/ar_parser.js
 // 集約レポート (Aggregate Report) XML パーサー
-// RFC 7489 に準拠した DMARC 集約レポート XML を正規化データに変換する。
+// RFC 7489 (旧形式) と RFC 9990 (新形式, 名前空間 urn:ietf:params:xml:ns:dmarc-2.0) の
+// 両方の DMARC 集約レポート XML を正規化データに変換する。
 // DOMParser を使用し、外部ライブラリに依存しない。
 // 全要素を網羅的に取得し、情報欠落を warnings として報告する。
 
@@ -20,6 +21,16 @@ const ArParser = (() => {
     const val = parseInt(getText(parent, tagName), 10);
     return isNaN(val) ? 0 : val;
   };
+
+  // 要素が無い (または数値でない) 場合は null を返す。「未記載」と 0 を区別するため。
+  const getOptInt = (parent, tagName) => {
+    const text = getText(parent, tagName);
+    return /^\d+$/.test(text) ? parseInt(text, 10) : null;
+  };
+
+  // RFC 9990 形式の <feedback> かどうか (名前空間 urn:ietf:params:xml:ns:dmarc-2.x で判定)
+  const isRfc9990Feedback = (feedback) =>
+    /^urn:ietf:params:xml:ns:dmarc-2(\.|$)/.test(feedback?.namespaceURI || "");
 
   // =========================================================
   // IP アドレスを Class C 範囲に変換
@@ -260,9 +271,20 @@ const ArParser = (() => {
     const policyAspf = getText(policy, "aspf") || "r";
     const policyP = getText(policy, "p");
     const policySp = getText(policy, "sp") || policyP;
-    const policyPct = getInt(policy, "pct") || 100;
+    // pct は RFC 9989 で廃止され、RFC 9990 形式のレポートには含まれない。
+    // 既定値 100 で埋めると「未記載」と「pct=100」を区別できないため、無ければ null のまま持つ。
+    const policyPct = getOptInt(policy, "pct");
     const policyFo = getText(policy, "fo") || "0";
     const policyNp = getText(policy, "np");
+    // testing は RFC 9989 の t タグの値 ("y" / "n")。
+    //   RFC 9990 形式: 省略時は既定値 n (「未指定のタグは既定値を持つ」)
+    //   RFC 7489 形式: そもそも報告されないため "" (不明) とする
+    const rawTesting = getText(policy, "testing").toLowerCase();
+    const policyTesting = (rawTesting === "y" || rawTesting === "n")
+      ? rawTesting
+      : (isRfc9990Feedback(feedback) ? "n" : "");
+    // ポリシーの探索方法 ("psl" / "treewalk")。RFC 9990 形式のみ
+    const policyDiscovery = getText(policy, "discovery_method");
 
     const recordElements = feedback.querySelectorAll("record");
     const records = [];
@@ -319,7 +341,7 @@ const ArParser = (() => {
       reporter: { orgName, email, extraContactInfo },
       dateRange: { begin: dateBegin, end: dateEnd },
       metadataErrors,
-      policy: { domain, adkim: policyAdkim, aspf: policyAspf, p: policyP, sp: policySp, pct: policyPct, fo: policyFo, np: policyNp },
+      policy: { domain, adkim: policyAdkim, aspf: policyAspf, p: policyP, sp: policySp, pct: policyPct, fo: policyFo, np: policyNp, testing: policyTesting, discoveryMethod: policyDiscovery },
       records,
       summary: computeSummary(records, domain),
       warnings: []
@@ -737,7 +759,7 @@ const ArParser = (() => {
     };
   };
 
-  return { parse, computeSummary, aggregateSummaries, toIpRange, sanitizeXml };
+  return { parse, computeSummary, aggregateSummaries, toIpRange, sanitizeXml, validateReport };
 })();
 
 // Node (テスト) 用エクスポート。ブラウザでは module が未定義のため無視される。
