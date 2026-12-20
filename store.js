@@ -21,6 +21,35 @@ const Store = (() => {
   // 送信元履歴: 最終確認からこの日数を過ぎたものは忘れる (久しぶりに現れたら再び新規扱い)
   const SENDER_TTL_MS = 400 * 24 * 60 * 60 * 1000;
 
+  const LIMITS = Object.freeze({ maxEntries: MAX_ENTRIES, maxBytes: MAX_BYTES, maxEntryBytes: MAX_ENTRY_BYTES, target: 0.9 });
+
+  // =========================================================
+  // 純粋関数 (IndexedDB に触れない。Node のテストから直接呼べる)
+  // =========================================================
+  // 保存する行を作る。サイズは JSON 文字列長で概算し、上限を超えるものは null (キャッシュしない)。
+  const toRow = (e, limits = LIMITS) => {
+    const z = JSON.stringify(e.v).length;
+    if (z > limits.maxEntryBytes) return null;
+    return { k: e.k, d: e.d || 0, z, v: e.v };
+  };
+
+  // 刈り込みで消すキーを選ぶ。rows は [k, z] の配列で、古い順 (dz インデックスの順 =
+  // 日時 → サイズ → キーの昇順) に並んでいること。
+  // 件数・概算サイズのどちらも上限以内なら何も消さない。どちらかを超えていたら、
+  // 両方が上限の target (9 割) 以下になるまで先頭 (古い方) から消す。
+  const planEviction = (rows, limits = LIMITS) => {
+    let count = rows.length, bytes = 0;
+    for (const [, z] of rows) bytes += z;
+    const evict = [];
+    if (count <= limits.maxEntries && bytes <= limits.maxBytes) return evict;
+    for (const [k, z] of rows) {
+      if (count <= limits.maxEntries * limits.target && bytes <= limits.maxBytes * limits.target) break;
+      evict.push(k);
+      count--; bytes -= z;
+    }
+    return evict;
+  };
+
   let dbPromise = null;
 
   const req = (request) => new Promise((resolve, reject) => {
@@ -101,9 +130,8 @@ const Store = (() => {
       const tx = db.transaction(MESSAGES, "readwrite");
       const store = tx.objectStore(MESSAGES);
       for (const e of entries) {
-        const z = JSON.stringify(e.v).length;
-        if (z > MAX_ENTRY_BYTES) continue;
-        store.put({ k: e.k, d: e.d || 0, z, v: e.v });
+        const row = toRow(e);
+        if (row) store.put(row);
       }
       await done(tx);
     } catch (e) { console.warn("DMARCReportAnalyzer: cache write failed:", e); }
@@ -140,17 +168,12 @@ const Store = (() => {
     if (!db) return;
     try {
       const rows = []; // 古い順
-      let bytes = 0;
-      await scanIndex(db, (k, d, z) => { rows.push([k, z]); bytes += z; });
-      let count = rows.length;
-      if (count <= MAX_ENTRIES && bytes <= MAX_BYTES) return;
+      await scanIndex(db, (k, d, z) => { rows.push([k, z]); });
+      const evict = planEviction(rows);
+      if (evict.length === 0) return;
       const tx = db.transaction(MESSAGES, "readwrite");
       const store = tx.objectStore(MESSAGES);
-      for (const [k, z] of rows) {
-        if (count <= MAX_ENTRIES * 0.9 && bytes <= MAX_BYTES * 0.9) break;
-        store.delete(k);
-        count--; bytes -= z;
-      }
+      for (const k of evict) store.delete(k);
       await done(tx);
     } catch (e) { console.warn("DMARCReportAnalyzer: cache prune failed:", e); }
   };
@@ -194,5 +217,8 @@ const Store = (() => {
     } catch (e) { console.warn("DMARCReportAnalyzer: sender history write failed:", e); }
   };
 
-  return { ensureVersion, getMessages, putMessages, stats, prune, clearMessages, getSenders, putSenders };
+  return { LIMITS, toRow, planEviction, ensureVersion, getMessages, putMessages, stats, prune, clearMessages, getSenders, putSenders };
 })();
+
+// Node (テスト) 用エクスポート。ブラウザでは module が未定義のため無視される。
+if (typeof module !== "undefined" && module.exports) module.exports = Store;
