@@ -45,6 +45,7 @@ DNS の認証情報を要求する SaaS ダッシュボードではない。自�
   - 🛡️ **Blocked** — Never passed authentication, all rejected. Attackers being stopped by your policy.
   - 🔴 **Threat (Unblocked)** — Never passed authentication, yet delivered. Someone is spoofing your domain and getting through.
 - **Adaptive IP aggregation**: Automatically merges IP ranges when multiple /24s share the same /16
+- **New-sender detection**: IP ranges and passing DKIM selectors that were never seen for the domain before the current period (at most the last 30 days) get a **NEW** badge. New sources whose unauthenticated mail was delivered are listed at the top of the dashboard. A locally kept first-seen history means a sender that mails once a month is not "new" every month
 - **Envelope alignment**: Detect Header From / Envelope From mismatches — distinguish third-party senders from spoofing
 - **Subdomain analysis**: Track authentication status per subdomain
 
@@ -52,7 +53,8 @@ DNS の認証情報を要求する SaaS ダッシュボードではない。自�
 
 - **DKIM signature analysis**: Signing domains, selectors, third-party signature detection
 - **SPF domain analysis**: Authentication domains, mfrom/helo scope tracking with helo-only warnings
-- **Policy recommendations**: Per-domain advice for p=none → reject migration, adkim/aspf strict, sp/np subdomain protection, fo failure reporting, pct=100, alignment mismatch notes
+- **Policy recommendations**: Per-domain advice for p=none → reject migration, adkim/aspf strict, sp/np subdomain protection, test mode (`t=y`, RFC 9989) and the obsolete `pct` tag, alignment mismatch notes
+- **Enforcement preview**: For every domain that is not yet at full enforcement, an estimate of what the next step (`p=none` → `quarantine`, `quarantine` → `reject`, `t=y` → `t=n`, or the same for `sp=`) would do to real mail: which known senders would be caught and need fixing first (with their DKIM/SPF results), which mail authenticates only as another domain and needs a look, how much unauthenticated mail would be stopped, and what receivers already exempt (forwarding, mailing lists, local policy). Says so when the domain looks safe to tighten
 - **Policy override details**: Override reasons with associated IP ranges and forwarder detection
 
 ### Know your domain health — ドメインの健全度を知る
@@ -66,6 +68,8 @@ DNS の認証情報を要求する SaaS ダッシュボードではない。自�
 - **Forensic report cross-reference**: Forensic reports grouped per domain and linked to aggregate IP data
 - **CSV & JSON export**: Export all IP range statistics and forensic reports for incident reporting (CSV) or SIEM / scripting (JSON)
 - **Sortable tables & click-to-copy**: Sort IP / reporter tables by any column; click an IP range to copy it
+- **Incremental scan**: Parsed reports are cached locally, so a rescan only reads messages it has not seen. The status line shows how many messages came from the cache and how many were newly read, and a full rescan is one click away
+- **New report notifications** (opt-in): Reports arriving in the aggregate folder are analyzed right away, and a Thunderbird notification is raised when unauthenticated mail was delivered from a source that has never passed DMARC. Notifications are combined and rate-limited; clicking one opens the dashboard
 - **Live scan progress**: Processed / total message count shown while scanning
 - **Result caching**: Scan results persist across tab reopens
 
@@ -81,6 +85,10 @@ DNS の認証情報を要求する SaaS ダッシュボードではない。自�
 - **DKIM/SPF/Envelope deep analysis** — Full authentication chain visibility
 - **Subdomain tracking** — Per-subdomain authentication status
 - **Policy override details** — Override reasons with IP range attribution
+- **Enforcement preview** — What the next policy step would stop, and what to fix first
+- **New-sender detection** — NEW badges and a summary of new unauthenticated sources
+- **Incremental scan** — Local cache of parsed reports; only new messages are read
+- **New report notifications** — Optional, rate-limited, opens the dashboard on click
 - **Forensic cross-reference** — Forensic reports linked to domain sections
 - **CSV & JSON export** — IP ranges + forensic data for compliance (CSV) or machine ingestion (JSON)
 - **Scan period selection** — 1 week / 1 month / 3 months / 6 months / 1 year / all time
@@ -95,7 +103,7 @@ DNS の認証情報を要求する SaaS ダッシュボードではない。自�
 ### DNS Configuration / DNS設定
 
 ```
-_dmarc.example.com. 300 IN TXT "v=DMARC1; p=reject; sp=reject; pct=100; adkim=s; aspf=s; fo=1; rua=mailto:dmarc-rua@example.com; ruf=mailto:dmarc-ruf@example.com"
+_dmarc.example.com. 300 IN TXT "v=DMARC1; p=reject; sp=reject; adkim=s; aspf=s; fo=1; rua=mailto:dmarc-rua@example.com; ruf=mailto:dmarc-ruf@example.com"
 ```
 
 ### Mail Folder Setup / メールフォルダ設定
@@ -125,7 +133,9 @@ npm test
 ```
 
 Unit tests run on Node's built-in test runner (no extra dependencies) and cover the
-parser aggregation accuracy, source classification, and policy-advice logic.
+parser aggregation accuracy, source classification, policy-advice logic, the
+enforcement preview, new-sender detection, and the equivalence of cached and
+freshly parsed scan results.
 
 ---
 
@@ -134,9 +144,11 @@ parser aggregation accuracy, source classification, and policy-advice logic.
 ```
 manifest.json               Extension manifest (manifest_version 2)
 VENDOR.md                    Third-party library sources and versions
-background.js               Tab management, message scanning, decompression pipeline,
-                             folder auto-detection, result caching, period filtering,
-                             previous-period comparison, forensic domain grouping
+background.js               Tab management, incremental message scanning, decompression
+                             pipeline, folder auto-detection, result caching,
+                             new-report notifications (optional)
+store.js                    IndexedDB storage: per-message parse cache (size-bounded)
+                             and first-seen history of senders — local only
 parser/
 ├─ ar_parser.js             RFC 7489 aggregate report parser with validation,
 │                            IP range aggregation (adaptive /16 merging),
@@ -144,9 +156,15 @@ parser/
 │                            SPF domain analysis, envelope alignment detection,
 │                            subdomain tracking, override detail attribution
 ├─ fr_parser.js             RFC 6591 forensic report parser with validation
-└─ analysis.js              Pure analysis logic (source classification incl.
-                             "misconfigured", policy advice for p/sp/adkim/aspf/np/
-                             pct/fo) — shared by dashboard, covered by unit tests
+├─ analysis.js              Pure analysis logic (source classification incl.
+│                            "misconfigured", policy advice for p/sp/adkim/aspf/np/
+│                            t/pct, per-domain policy resolution, enforcement
+│                            preview, new-sender detection, notification triggers)
+│                            — shared by background and dashboard, covered by unit tests
+└─ scan_core.js             Pure scan logic: cache key and entry format, assembly of
+                             per-message results into scan results (dedup, period
+                             split, previous-period comparison, per-domain details)
+                             — identical for cached and freshly parsed messages
 dashboard/
 ├─ dashboard.html           Full-tab dashboard UI with export buttons & domain filter
 ├─ dashboard.css            CSS variables, dark mode, 8-column grid, IP/health tags,
@@ -154,29 +172,36 @@ dashboard/
 └─ dashboard.js             Rendering logic — all analysis views, period comparison,
 │                            CSV/JSON export, sortable tables, scan progress
 test/
-├─ analysis.test.js         Classification & policy-advice tests
-└─ parser.test.js           Aggregation accuracy & summary tests
+├─ analysis.test.js         Classification, policy-advice, enforcement-preview,
+│                            sender-history & notification-trigger tests
+├─ parser.test.js           Aggregation accuracy & summary tests
+└─ scan_core.test.js        Cache format, cached-vs-full equivalence, dedup,
+                             period split & new-sender tests
 options/
 ├─ options.html             Settings page
-└─ options.js               Folder selection & persistence
+└─ options.js               Folder selection & persistence, notification opt-in
+                             (requests the optional permission), cache control
 lib/
 ├─ jszip.min.js             ZIP decompression (user-provided)
 └─ pako.min.js              GZIP decompression (user-provided)
 _locales/
 ├─ ar/  de/  en/  es/  fr/  it/  ja/  ko/  pt_BR/  ru/  zh_CN/  zh_TW/
-└─ (131 keys per locale, 12 languages)
+└─ (197 keys per locale, 12 languages)
 ```
 
 ### Processing Pipeline
 
 ```
 Period Filter (current + previous) → Auto-Detect Folders → Message Scan
-→ Attachment Extraction → Decompress (GZ-first/ZIP) → XML Sanitize
-→ Parse → Validate → Deduplicate → Current/Previous Period Split
+→ Cache Lookup (Message-ID + date) ─ hit ──────────────────────────┐
+→ Attachment Extraction → Decompress (GZ-first/ZIP) → XML Sanitize │
+→ Parse → Validate → Cache Store ←──────────────────────────────────┘
+→ Deduplicate → Current/Previous Period Split → Sender History
 → DeliveredPass/Fail → IP Classification (adaptive merging)
 → DKIM Signature Aggregation → SPF Domain Aggregation → Envelope Alignment
 → Subdomain Detection → Override Detail Attribution → Forensic Cross-Reference
-→ Domain Health Scoring → Policy Advice → Period Comparison → Cache → Render
+→ Domain Health Scoring → Policy Advice → Enforcement Preview → New-Sender Detection
+→ Period Comparison → Cache → Render
 ```
 
 ---

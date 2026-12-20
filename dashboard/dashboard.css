@@ -210,3 +210,43 @@ body { font-family: "Segoe UI", Meiryo, sans-serif; background: var(--drv-bg); c
 .drv-sortable th[data-sortable]:hover { color: var(--drv-accent); }
 .drv-sortable th[data-sort-dir]::after { content: "▲"; font-size: 8px; margin-left: 4px; vertical-align: middle; }
 .drv-sortable th[data-sort-dir="desc"]::after { content: "▼"; }
+
+/* ステータスバー内のリンク風ボタン (フル再スキャン) */
+.drv-link-btn { background: none; border: none; padding: 0; margin-left: 10px; font: inherit; color: var(--drv-accent); text-decoration: underline; cursor: pointer; }
+.drv-link-btn:hover { color: var(--drv-accent-hover); }
+
+/* NEW バッジ (新規送信元) */
+.drv-new-badge { display: inline-block; font-size: 10px; font-weight: bold; padding: 1px 6px; border-radius: 3px; margin-left: 6px; white-space: nowrap; background: #6a1b9a; color: #fff; cursor: help; }
+.drv-new-chip { font-size: 11px; font-weight: bold; padding: 2px 8px; border-radius: 10px; white-space: nowrap; background: #f3e5f5; color: #6a1b9a; }
+.drv-new-intro { font-size: 12px; color: var(--drv-text-secondary); margin-bottom: 6px; }
+.drv-new-note { font-size: 12px; color: var(--drv-text-muted); margin-top: 6px; }
+@media (prefers-color-scheme: dark) {
+  .drv-new-badge { background: #ba68c8; color: #1e1e1e; }
+  .drv-new-chip { background: #3a1b3f; color: #ce93d8; }
+}
+
+/* ポリシー強化の影響予測 */
+.drv-impact-panel { margin-bottom: 12px; }
+.drv-impact { border: 1px solid var(--drv-border); border-left: 4px solid; border-radius: 4px; padding: 10px 14px; margin-bottom: 8px; background: var(--drv-bg); font-size: 12px; }
+.drv-impact-ready { border-left-color: var(--drv-pass); }
+.drv-impact-review { border-left-color: var(--drv-warn); }
+.drv-impact-fix { border-left-color: var(--drv-fail); }
+.drv-impact-title { font-size: 13px; font-weight: bold; color: var(--drv-text-strong); }
+.drv-impact-verdict { font-weight: bold; margin: 4px 0 6px; }
+.drv-impact-ready .drv-impact-verdict { color: var(--drv-pass); }
+.drv-impact-review .drv-impact-verdict { color: var(--drv-warn); }
+.drv-impact-fix .drv-impact-verdict { color: var(--drv-fail); }
+.drv-impact-note { color: var(--drv-text-muted); margin-top: 4px; }
+.drv-impact-row { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--drv-border); }
+.drv-impact-row-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.drv-impact-row-label { font-weight: bold; color: var(--drv-text-strong); }
+.drv-impact-row-effect { font-weight: bold; }
+.drv-impact-row-fix .drv-impact-row-effect { color: var(--drv-fail); }
+.drv-impact-row-review .drv-impact-row-effect { color: var(--drv-warn); }
+.drv-impact-row-benefit .drv-impact-row-effect { color: var(--drv-pass); }
+.drv-impact-row-info .drv-impact-row-effect { color: var(--drv-text-secondary); }
+.drv-impact-row-desc { color: var(--drv-text-secondary); margin-top: 2px; }
+.drv-impact-sources { margin-top: 6px; font-size: 12px; }
+.drv-impact-sources .drv-pass-text, .drv-impact-sources .drv-fail-text { font-weight: normal; }
+.drv-impact-more { text-align: center; color: var(--drv-text-muted); }
+.drv-impact-foot { font-size: 11px; color: var(--drv-text-muted); }

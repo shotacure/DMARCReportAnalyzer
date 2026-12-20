@@ -27,6 +27,14 @@
     .opt-btn:hover { background: var(--drv-accent-hover); }
     .opt-saved { color: var(--drv-pass); font-weight: bold; margin-left: 12px; opacity: 0; transition: opacity 0.3s; }
     .opt-saved.show { opacity: 1; }
+    .opt-check { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; cursor: pointer; }
+    .opt-check input { margin-top: 3px; }
+    .opt-btn-secondary { padding: 6px 16px; background: var(--drv-surface); color: var(--drv-text); border: 1px solid var(--drv-border); border-radius: 4px; font-size: 13px; cursor: pointer; font-family: inherit; }
+    .opt-btn-secondary:hover { border-color: var(--drv-accent); }
+    .opt-btn-secondary:disabled { opacity: 0.5; cursor: not-allowed; }
+    .opt-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .opt-error { color: #c62828; font-size: 12px; margin-top: 6px; }
+    .opt-actions { margin-bottom: 16px; }
   </style>
 </head>
 <body>
@@ -41,9 +49,29 @@
     <select id="fr-folder" class="opt-select"><option value="">— Select folder —</option></select>
     <div class="opt-hint" data-i18n="hintFrFolder">Select the IMAP folder where DMARC forensic reports are delivered. Optional.</div>
   </div>
-  <div>
+  <div class="opt-actions">
     <button id="btn-save" class="opt-btn" data-i18n="btnSave">Save</button>
     <span id="saved-msg" class="opt-saved" data-i18n="msgSaved">✓ Saved</span>
+  </div>
+  <!-- 新着レポートの通知 (任意。チェックした時点で notifications 権限を要求し、すぐ保存する) -->
+  <div class="opt-group">
+    <span class="opt-label" data-i18n="sectionNotifications">New report notifications</span>
+    <label class="opt-check">
+      <input type="checkbox" id="notify-enabled">
+      <span data-i18n="labelNotify">Notify me when a newly arrived report needs attention</span>
+    </label>
+    <div class="opt-hint" data-i18n="hintNotify">When a report arrives in the aggregate report folder, it is analyzed right away.</div>
+    <div id="notify-error" class="opt-error" hidden data-i18n="notifyPermissionDenied">Permission to show notifications was not granted.</div>
+  </div>
+  <!-- 差分スキャン用キャッシュ -->
+  <div class="opt-group">
+    <span class="opt-label" data-i18n="sectionCache">Scan cache</span>
+    <div class="opt-row">
+      <span id="cache-stats">—</span>
+      <button id="btn-clear-cache" class="opt-btn-secondary" data-i18n="btnClearCache">Clear cache</button>
+      <span id="cache-cleared-msg" class="opt-saved" data-i18n="msgCacheCleared">✓ Cache cleared</span>
+    </div>
+    <div class="opt-hint" data-i18n="hintCache">Parsed reports are kept locally so that a rescan only reads messages it has not seen.</div>
   </div>
   <script src="options.js"></script>
 </body>

@@ -266,8 +266,11 @@
   "adviceAdkimRelaxed": {
     "message": "DKIMアライメントが relaxed (adkim=r) です。より強固な保護のために strict (adkim=s) への変更を検討してください。"
   },
-  "advicePctPartial": {
-    "message": "ポリシーはメッセージの #1% にのみ適用されています (pct=#1)。問題がなければ pct=100 への移行を検討してください。"
+  "adviceTestingMode": {
+    "message": "テストモード (t=y) が有効です。受信側は公開ポリシーより 1 段階弱い扱いを求められるため、p=#1 は #2 相当で処理されます。レポートに問題がなければ t=n にする (または t タグを削除する) と、p=#1 が完全に適用されます。"
+  },
+  "advicePctObsolete": {
+    "message": "pct=#1 が公開されていますが、pct タグは RFC 9989 で DMARC から削除されました。新仕様に従う受信側は pct を無視して全メールにポリシーを適用し、旧仕様の受信側は #1% にしか適用しない可能性があります。レコードから pct を削除してください。試験運用を続けたい場合は代わりに t=y を使い、完全に適用する場合は t を指定しないでください。"
   },
   "ipRangeCountLabel": {
     "message": "IPアドレス範囲"
@@ -386,6 +389,9 @@
   "healthReasonNotReject": {
     "message": "ポリシー p=#1"
   },
+  "healthReasonTesting": {
+    "message": "テストモード (t=y): p=#1 は #2 として適用"
+  },
   "alignNoteSpfMismatch": {
     "message": "SPF非整合: #1"
   },
@@ -418,5 +424,170 @@
   },
   "adviceNpMissing": {
     "message": "存在しないサブドメインに対するポリシー (np=) が未設定です。実在しないサブドメインの詐称を防ぐため np=reject を検討してください。"
+  },
+  "statusCacheBreakdown": {
+    "message": "キャッシュ #1 件、新規読み取り #2 件"
+  },
+  "btnFullRescan": {
+    "message": "フル再スキャン"
+  },
+  "fullRescanHint": {
+    "message": "キャッシュを使わず、すべてのメッセージを読み直します。"
+  },
+  "sectionNotifications": {
+    "message": "新着レポートの通知"
+  },
+  "labelNotify": {
+    "message": "新しく届いたレポートに対応が必要なとき通知する"
+  },
+  "hintNotify": {
+    "message": "集約レポートフォルダに届いたレポートをその場で解析し、DMARC 認証に成功したことのない送信元から未認証のメールが配送されていた場合に、Thunderbird の通知を表示します。通知はまとめて表示され、最大で 6 時間に 1 回 (新規送信元を含まない場合は 1 日に 1 回) です。有効にすると通知を表示する権限を求められます。処理はすべてローカルで行われます。"
+  },
+  "notifyPermissionDenied": {
+    "message": "通知を表示する権限が許可されませんでした。"
+  },
+  "sectionCache": {
+    "message": "スキャンキャッシュ"
+  },
+  "cacheStats": {
+    "message": "#1 通をキャッシュ済み (約 #2 MB)"
+  },
+  "cacheUnavailable": {
+    "message": "このプロファイルではキャッシュを利用できません。毎回すべてのメッセージを読み取ります。"
+  },
+  "hintCache": {
+    "message": "解析済みのレポートをこのコンピューターに保存し、再スキャンではまだ読んでいないメッセージだけを読み取ります。アドオンの更新後は自動的に作り直されます。消去しても、NEW バッジの判定に使う既知の送信元の履歴は残ります。"
+  },
+  "btnClearCache": {
+    "message": "キャッシュを消去"
+  },
+  "msgCacheCleared": {
+    "message": "✓ キャッシュを消去しました"
+  },
+  "notifyTitle": {
+    "message": "DMARC: 未認証のメールが配送されました"
+  },
+  "notifyDomainLine": {
+    "message": "#1: #2 通 (送信元 #3 件)"
+  },
+  "notifyDomainLineNew": {
+    "message": "#1: #2 通 (送信元 #3 件、うち新規 #4 件)"
+  },
+  "notifyMoreDomains": {
+    "message": "…ほか #1 ドメイン"
+  },
+  "notifyHint": {
+    "message": "クリックするとダッシュボードを開きます。"
+  },
+  "tagNew": {
+    "message": "NEW"
+  },
+  "tagNewDesc": {
+    "message": "直近 #1 日間に初めて現れた送信元です。このドメインではそれ以前に観測されていません。"
+  },
+  "tagNewPartial": {
+    "message": "NEW ×#1"
+  },
+  "tagNewPartialDesc": {
+    "message": "この行にまとめられた IP アドレス範囲のうち #1 件が、直近 #2 日間に初めて現れました。"
+  },
+  "sectionNewSenders": {
+    "message": "新規送信元"
+  },
+  "newSendersIntro": {
+    "message": "直近 #1 日間に初めて現れ、未認証のメールが配送された送信元です。"
+  },
+  "newSendersOthers": {
+    "message": "このほかに新規の IP アドレス範囲が、正規 #1 件、ブロック済み #2 件あります。各ドメインの NEW バッジを確認してください。"
+  },
+  "newSendersMore": {
+    "message": "…ほか #1 件"
+  },
+  "newSendersNoBaseline": {
+    "message": "新規送信元の検出には、比較対象となる過去のレポートが必要です。直近 #1 日間より前のレポートを読み取ると検出が始まります。一度、長めの期間でスキャンして基準を作ってください。"
+  },
+  "newSourcesChip": {
+    "message": "🆕 新規 #1 件"
+  },
+  "colFirstSeen": {
+    "message": "初出日"
+  },
+  "sectionImpact": {
+    "message": "ポリシー強化の影響予測"
+  },
+  "impactTitleP": {
+    "message": "p=#1 を p=#2 に変更した場合"
+  },
+  "impactTitleSp": {
+    "message": "sp=#1 を sp=#2 に変更した場合 (サブドメイン)"
+  },
+  "impactTitleT": {
+    "message": "テストモードを解除した場合 (t=y → t=n): 扱いが #1 から #2 に変わります"
+  },
+  "impactScopeDomainNote": {
+    "message": "ドメインそのものを差出人とするメールが対象です。サブドメインには sp が適用されます。"
+  },
+  "impactScopeSubNote": {
+    "message": "サブドメインを差出人とするメールが対象です。"
+  },
+  "impactVerdictReady": {
+    "message": "強化しても問題なさそうです。正規と思われる送信元のメールは影響を受けません。"
+  },
+  "impactVerdictReview": {
+    "message": "先に確認が必要です。別ドメインとしてしか認証できていないメール #1 通が影響を受けます。"
+  },
+  "impactVerdictFix": {
+    "message": "先に修正が必要です。既知の送信元からの認証失敗メール #1 通が影響を受けます。"
+  },
+  "impactVerdictNoData": {
+    "message": "この期間に該当するメールが無いため、影響を受けるメールはありません。"
+  },
+  "impactKnownLabel": {
+    "message": "既知の送信元の認証失敗"
+  },
+  "impactKnownDesc": {
+    "message": "同じ IP アドレス範囲から DMARC 認証に成功したメールも届いているため、自社のメールで DKIM または SPF の設定に漏れがある可能性が高いです。強化の前に修正してください。"
+  },
+  "impactUnalignedLabel": {
+    "message": "別ドメインとして認証済み"
+  },
+  "impactUnalignedDesc": {
+    "message": "DKIM または SPF は成功していますが、別のドメインとしての認証です。自ドメイン用の DKIM を設定せずに代理送信しているサービスや、転送されたメールが典型です。利用している送信元かどうか確認してください。"
+  },
+  "impactUnauthLabel": {
+    "message": "有効な認証なし"
+  },
+  "impactUnauthDesc": {
+    "message": "どのドメインとしても DKIM・SPF に成功していません。なりすましの可能性が高く、これが止まることが強化の効果です。"
+  },
+  "impactExemptLabel": {
+    "message": "受信側が適用を除外"
+  },
+  "impactExemptDesc": {
+    "message": "受信側がこのメールへのポリシー適用を見送っています (#1)。強化後も配送され続ける見込みです。"
+  },
+  "impactCountToQuarantine": {
+    "message": "現在配送されている #1 通 → 迷惑メールフォルダへ"
+  },
+  "impactCountToReject": {
+    "message": "#1 通 → 拒否 (現在配送 #2 通、現在迷惑メール扱い #3 通)"
+  },
+  "impactNoneNote": {
+    "message": "#1=reject にした場合は、同じメールが迷惑メール扱いではなく拒否されます。"
+  },
+  "impactSourcesMore": {
+    "message": "ほか IP アドレス範囲 #1 件"
+  },
+  "impactBasis": {
+    "message": "#3 日間のレポート #2 件、メール #1 通に基づく予測です。"
+  },
+  "impactLowData": {
+    "message": "データが少ないため、たまにしか送信しない送信元が含まれていない可能性があります。ポリシーを変更する前に、より長い期間で確認してください。"
+  },
+  "impactNpNote": {
+    "message": "存在しないサブドメインには np=#1 が適用されます。レポートからは実在するサブドメインと区別できません。"
+  },
+  "impactCaveat": {
+    "message": "受信したレポートからの推定です。受信側が独自のポリシーを適用する場合があり、転送やメーリングリストを経由したメールは自ドメイン側の設定に関係なく失敗することがあります。"
   }
 }

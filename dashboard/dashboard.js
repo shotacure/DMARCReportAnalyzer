@@ -98,12 +98,236 @@
   };
 
   // =========================================================
+  // DOM ヘルパー (新しい表示部品は文字列 HTML を使わず DOM API で組み立てる)
+  // =========================================================
+  const el = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  };
+  // i18n メッセージの "#1","#2"… を引数で置換
+  const fmt = (key, ...args) => {
+    let text = msg(key);
+    args.forEach((v, i) => { text = text.replaceAll(`#${i + 1}`, String(v)); });
+    return text;
+  };
+  const num = (n) => Number(n || 0).toLocaleString();
+  const copyableCode = (text) => {
+    const code = el("code", "drv-copyable", text);
+    code.title = msg("copyHint");
+    return code;
+  };
+  const ipTagSpan = (tag) => {
+    const p = IP_TAG_PRESENTATION[tag];
+    if (!p) return el("span", "", "—");
+    const span = el("span", `drv-ip-tag ${p.cls}`, msg(p.labelKey));
+    span.title = msg(p.descKey);
+    return span;
+  };
+
+  // =========================================================
+  // ポリシー強化の影響予測 (Analysis.computeEnforcementImpact の結果を描画)
+  // =========================================================
+  const IMPACT_VERDICT = {
+    ready:  { cls: "drv-impact-ready",  icon: "✅", key: "impactVerdictReady" },
+    review: { cls: "drv-impact-review", icon: "⚠️", key: "impactVerdictReview" },
+    fix:    { cls: "drv-impact-fix",    icon: "🔧", key: "impactVerdictFix" },
+    nodata: { cls: "drv-impact-ready",  icon: "ℹ️", key: "impactVerdictNoData" }
+  };
+
+  const impactTitle = (s) => {
+    if (s.via === "t") return fmt("impactTitleT", s.from, s.to);
+    return fmt(s.via === "sp" ? "impactTitleSp" : "impactTitleP", s.from, s.to);
+  };
+
+  // 「何通がどうなるか」の文言
+  const impactEffect = (bucket, to) => to === "reject"
+    ? fmt("impactCountToReject", num(bucket.count), num(bucket.delivered), num(bucket.quarantined))
+    : fmt("impactCountToQuarantine", num(bucket.count));
+
+  const authCell = (results) => {
+    const td = el("td");
+    if (!results || results.length === 0) { td.textContent = "—"; return td; }
+    results.forEach((r, i) => {
+      if (i > 0) td.appendChild(document.createTextNode(", "));
+      td.appendChild(el("code", "", r.domain));
+      td.appendChild(el("span", r.result === "pass" ? "drv-pass-text" : "drv-fail-text", ` ${r.result}`));
+    });
+    return td;
+  };
+
+  const impactSourcesTable = (bucket) => {
+    const table = el("table", "drv-table drv-impact-sources");
+    const headRow = el("tr");
+    for (const label of [msg("colIpRange"), msg("colCount"), "DKIM", "SPF"]) headRow.appendChild(el("th", "", label));
+    table.appendChild(el("thead")).appendChild(headRow);
+    const tbody = table.appendChild(el("tbody"));
+    for (const src of bucket.sources) {
+      const tr = tbody.appendChild(el("tr"));
+      tr.appendChild(el("td")).appendChild(copyableCode(src.range));
+      tr.appendChild(el("td", "", num(src.count)));
+      tr.appendChild(authCell(src.dkim));
+      tr.appendChild(authCell(src.spf));
+    }
+    if (bucket.sourceCount > bucket.sources.length) {
+      const td = tbody.appendChild(el("tr")).appendChild(el("td", "drv-impact-more", fmt("impactSourcesMore", num(bucket.sourceCount - bucket.sources.length))));
+      td.colSpan = 4;
+    }
+    return table;
+  };
+
+  const impactRow = (cls, icon, labelKey, effectText, descText, bucket) => {
+    const row = el("div", `drv-impact-row ${cls}`);
+    const head = row.appendChild(el("div", "drv-impact-row-head"));
+    head.appendChild(el("span", "drv-impact-row-label", `${icon} ${msg(labelKey)}`));
+    head.appendChild(el("span", "drv-impact-row-effect", effectText));
+    row.appendChild(el("div", "drv-impact-row-desc", descText));
+    if (bucket && bucket.sources.length > 0) row.appendChild(impactSourcesTable(bucket));
+    return row;
+  };
+
+  const buildImpactScope = (s) => {
+    const v = IMPACT_VERDICT[s.verdict] || IMPACT_VERDICT.ready;
+    const box = el("div", `drv-impact ${v.cls}`);
+    box.appendChild(el("div", "drv-impact-title", impactTitle(s)));
+    const atRisk = s.verdict === "fix" ? s.known.count : s.unaligned.count;
+    box.appendChild(el("div", "drv-impact-verdict", `${v.icon} ${fmt(v.key, num(atRisk))}`));
+    if (s.scope !== "all") box.appendChild(el("div", "drv-impact-note", msg(s.scope === "subdomain" ? "impactScopeSubNote" : "impactScopeDomainNote")));
+    if (s.verdict === "nodata") return box;
+
+    // 巻き添え (直すべきもの) → 要確認 → 止まるのが利益 → 受信側が除外済み の順
+    if (s.known.count > 0)
+      box.appendChild(impactRow("drv-impact-row-fix", "🔧", "impactKnownLabel", impactEffect(s.known, s.to), msg("impactKnownDesc"), s.known));
+    if (s.unaligned.count > 0)
+      box.appendChild(impactRow("drv-impact-row-review", "⚠️", "impactUnalignedLabel", impactEffect(s.unaligned, s.to), msg("impactUnalignedDesc"), s.unaligned));
+    box.appendChild(impactRow("drv-impact-row-benefit", "🛡️", "impactUnauthLabel", impactEffect(s.unauth, s.to), msg("impactUnauthDesc"), s.unauth));
+    if (s.exempt.count > 0)
+      box.appendChild(impactRow("drv-impact-row-info", "📨", "impactExemptLabel", num(s.exempt.count),
+        fmt("impactExemptDesc", s.exempt.reasons.map(r => `${r.type}: ${num(r.count)}`).join(", ")), null));
+    // none → quarantine の対象は、reject にした場合に拒否されるメールと同じ
+    if (s.to === "quarantine" && s.via !== "t") box.appendChild(el("div", "drv-impact-note", fmt("impactNoneNote", s.via)));
+    return box;
+  };
+
+  const buildImpactPanel = (impact, policy) => {
+    if (!impact || !impact.scopes || impact.scopes.length === 0) return null;
+    const wrap = el("div", "drv-domain-subsection drv-impact-panel");
+    wrap.appendChild(el("div", "drv-domain-subtitle", msg("sectionImpact")));
+    for (const s of impact.scopes) wrap.appendChild(buildImpactScope(s));
+    const foot = wrap.appendChild(el("div", "drv-impact-foot"));
+    foot.appendChild(el("div", "", fmt("impactBasis", num(impact.totalCount), num(impact.reportCount), num(impact.spanDays))));
+    if (impact.lowData) foot.appendChild(el("div", "drv-warn-text", msg("impactLowData")));
+    if (impact.npDiffers && impact.scopes.some(s => s.scope === "subdomain")) foot.appendChild(el("div", "", fmt("impactNpNote", policy.np)));
+    foot.appendChild(el("div", "", msg("impactCaveat")));
+    return wrap;
+  };
+
+  // =========================================================
+  // 新規送信元
+  // =========================================================
+  const NEW_SENDERS_SUMMARY_LIMIT = 15;
+  const newBadge = (text, title) => {
+    const span = el("span", "drv-new-badge", text);
+    span.title = title;
+    return span;
+  };
+
+  // 大サマリー直下: 新たに現れ、認証失敗のまま配送された送信元 (脅威 / 設定不備) を一覧にする
+  const renderNewSenders = (results) => {
+    const section = $("new-senders-section"), body = $("new-senders-body");
+    body.replaceChildren();
+    hide(section);
+    const info = results.newSenders;
+    if (!info || !results.domainDetails) return;
+    if (!info.hasBaseline) {
+      body.appendChild(el("p", "drv-new-note", fmt("newSendersNoBaseline", info.windowDays)));
+      show(section);
+      return;
+    }
+    const notable = [];
+    let legit = 0, blocked = 0;
+    for (const dd of results.domainDetails) {
+      const ns = dd.newSenders;
+      if (!ns || !ns.baseline) continue;
+      legit += ns.counts.legitimate;
+      blocked += ns.counts.blocked;
+      for (const r of ns.ranges) if (r.tag === "threat" || r.tag === "misconfigured") notable.push({ domain: dd.domain, ...r });
+    }
+    if (notable.length === 0 && legit === 0 && blocked === 0) return;
+
+    if (notable.length > 0) {
+      notable.sort((a, b) => (a.tag === b.tag ? 0 : a.tag === "threat" ? -1 : 1) || (b.deliveredFail - a.deliveredFail));
+      body.appendChild(el("p", "drv-new-intro", fmt("newSendersIntro", info.windowDays)));
+      const table = body.appendChild(el("table", "drv-table"));
+      const headRow = table.appendChild(el("thead")).appendChild(el("tr"));
+      for (const label of [msg("colDomain"), msg("colIpRange"), msg("colClassification"), msg("colCount"), msg("deliveredFail"), msg("colFirstSeen")]) headRow.appendChild(el("th", "", label));
+      const tbody = table.appendChild(el("tbody"));
+      for (const r of notable.slice(0, NEW_SENDERS_SUMMARY_LIMIT)) {
+        const tr = tbody.appendChild(el("tr"));
+        tr.appendChild(el("td", "", r.domain));
+        const rangeCell = tr.appendChild(el("td"));
+        rangeCell.appendChild(copyableCode(r.key));
+        rangeCell.appendChild(newBadge(msg("tagNew"), fmt("tagNewDesc", info.windowDays)));
+        tr.appendChild(el("td")).appendChild(ipTagSpan(r.tag));
+        tr.appendChild(el("td", "", num(r.count)));
+        tr.appendChild(el("td", "drv-delivered-fail-text", num(r.deliveredFail)));
+        tr.appendChild(el("td", "", new Date(r.firstSeen).toLocaleDateString()));
+      }
+      if (notable.length > NEW_SENDERS_SUMMARY_LIMIT) {
+        const td = tbody.appendChild(el("tr")).appendChild(el("td", "drv-impact-more", fmt("newSendersMore", num(notable.length - NEW_SENDERS_SUMMARY_LIMIT))));
+        td.colSpan = 6;
+      }
+    }
+    if (legit > 0 || blocked > 0) body.appendChild(el("p", "drv-new-note", fmt("newSendersOthers", num(legit), num(blocked))));
+    show(section);
+  };
+
+  // ドメインセクション内: IP 範囲表と DKIM 署名表の行に NEW バッジを付け、見出しに件数を出す
+  const decorateNewSenders = (section, dd, windowDays) => {
+    const ns = dd.newSenders;
+    if (!ns || !ns.baseline) return;
+    if (ns.ranges.length > 0) {
+      section.querySelectorAll('[data-slot="ip-table"] tbody tr').forEach(tr => {
+        const code = tr.querySelector("code");
+        if (!code) return;
+        const rowKey = code.textContent;
+        const hits = ns.ranges.filter(r => Analysis.rangeRowCovers(rowKey, r.key));
+        if (hits.length === 0) return;
+        const exact = hits.length === 1 && hits[0].key === rowKey;
+        code.after(exact
+          ? newBadge(msg("tagNew"), fmt("tagNewDesc", windowDays))
+          : newBadge(fmt("tagNewPartial", hits.length), fmt("tagNewPartialDesc", hits.length, windowDays)));
+      });
+    }
+    if (ns.dkim.length > 0) {
+      const newSigs = new Set(ns.dkim.map(d => d.key));
+      section.querySelectorAll('[data-slot="dkim-table"] tbody tr').forEach(tr => {
+        const codes = tr.querySelectorAll("code");
+        if (codes.length < 2) return;
+        if (newSigs.has(`${codes[0].textContent}/${codes[1].textContent}`)) codes[1].after(newBadge(msg("tagNew"), fmt("tagNewDesc", windowDays)));
+      });
+    }
+    const notable = ns.counts.threat + ns.counts.misconfigured;
+    if (notable > 0) {
+      const chip = el("span", "drv-new-chip", fmt("newSourcesChip", num(notable)));
+      chip.title = fmt("newSendersIntro", windowDays);
+      section.querySelector(".drv-domain-policy")?.before(chip);
+    }
+  };
+
+  // =========================================================
   // ドメイン健全度バッジを算出
   // =========================================================
   const computeHealthBadge = (agg, policy) => {
     const deliveredFail = Number(agg.deliveredFailCount) || 0;
     const rejectCount = Number(agg.rejectCount) || 0;
     const policyP = policy.p || "none";
+    // テストモード (t=y) では宣言より 1 段階弱い扱いになるため、実際に求められる扱いで判定する
+    const appliedP = Analysis.appliedPolicy(policyP, policy.testing);
+    const policyReason = appliedP !== policyP
+      ? msg("healthReasonTesting").replaceAll("#1", policyP).replaceAll("#2", appliedP)
+      : msg("healthReasonNotReject").replaceAll("#1", policyP);
 
     // アライメント非整合の検出 (情報提示用、バッジ判定には影響しない)
     const dkimPassN = Number(agg.dkimPassCount) || 0;
@@ -116,20 +340,20 @@
     if (spfOnly > 0) alignNotes.push(msg("alignNoteDkimMismatch").replaceAll("#1", String(spfOnly)));
     const info = alignNotes.join(" ");
 
-    // 🔴 危険: p=none、または deliveredFail > 0 (未認証メールが受信箱に到達)
-    if (policyP === "none" || deliveredFail > 0) {
+    // 🔴 危険: p=none (t=y で実質 none の場合を含む)、または deliveredFail > 0 (未認証メールが受信箱に到達)
+    if (appliedP === "none" || deliveredFail > 0) {
       const reasons = [];
       if (deliveredFail > 0)
         reasons.push(msg("healthReasonDeliveredFail").replaceAll("#1", String(deliveredFail)));
-      if (policyP !== "reject")
-        reasons.push(msg("healthReasonNotReject").replaceAll("#1", policyP));
+      if (appliedP !== "reject")
+        reasons.push(policyReason);
       return { cls: "drv-health-at-risk", label: msg("healthAtRisk"), icon: "🔴",
         reason: reasons.join(" "), info };
     }
-    // ⚠️ 要確認: p=quarantine (reject より弱い)
-    if (policyP === "quarantine")
+    // ⚠️ 要確認: p=quarantine (reject より弱い)、または p=reject だが t=y で実質 quarantine
+    if (appliedP === "quarantine")
       return { cls: "drv-health-needs-attention", label: msg("healthNeedsAttention"), icon: "⚠️",
-        reason: msg("healthReasonNotReject").replaceAll("#1", policyP), info };
+        reason: policyReason, info };
     // 以下 p=reject, deliveredFail=0
     // 🛡️ 攻撃検知中: 不正メールをブロックしている
     if (rejectCount > 0)
@@ -580,6 +804,36 @@
       }
     }
 
+    // === 新規送信元 (基準データがあるドメインのみ) ===
+    if (results.domainDetails.some(dd => dd.newSenders?.ranges.length > 0)) {
+      rows.push("", "# New Senders");
+      rows.push(["Domain","IP Range","Classification","Count","Delivered (Auth Fail)","First Seen"].join(","));
+      for (const dd of results.domainDetails) {
+        for (const r of (dd.newSenders?.ranges || [])) {
+          rows.push([csvEscape(dd.domain), csvEscape(r.key), csvEscape(r.tag), r.count, r.deliveredFail,
+            csvEscape(new Date(r.firstSeen).toISOString().slice(0, 10))].join(","));
+        }
+      }
+    }
+
+    // === ポリシー強化の影響予測 ===
+    if (results.domainDetails.some(dd => dd.impact)) {
+      rows.push("", "# Enforcement Preview");
+      rows.push(["Domain","Scope","Change","Verdict","Category","Messages","Now Delivered","Now Quarantined","IP Ranges"].join(","));
+      for (const dd of results.domainDetails) {
+        for (const s of (dd.impact?.scopes || [])) {
+          const change = s.via === "t" ? `t=y -> t=n (${s.from} -> ${s.to})` : `${s.via}=${s.from} -> ${s.via}=${s.to}`;
+          for (const cat of ["known", "unaligned", "unauth"]) {
+            const b = s[cat];
+            rows.push([csvEscape(dd.domain), csvEscape(s.scope), csvEscape(change), csvEscape(s.verdict), csvEscape(cat),
+              b.count, b.delivered, b.quarantined, b.sourceCount].join(","));
+          }
+          rows.push([csvEscape(dd.domain), csvEscape(s.scope), csvEscape(change), csvEscape(s.verdict), csvEscape("exempt"),
+            s.exempt.count, "", "", ""].join(","));
+        }
+      }
+    }
+
     // === DKIM 署名 ===
     rows.push("", "# DKIM Signatures");
     rows.push(["Domain","Signing Domain","Selector","Count","Pass","Fail","Third-party"].join(","));
@@ -656,6 +910,7 @@
       generatedAt: new Date().toISOString(),
       version: browser.runtime.getManifest().version,
       scanPeriodDays: results.scanPeriodDays || 0,
+      newSenderWindowDays: results.newSenders?.windowDays || 0,
       summary: results.aggregate || null,
       previousSummary: results.previousAggregate || null,
       domains: (results.domainDetails || []).map(dd => ({
@@ -666,6 +921,8 @@
         aggregate: dd.aggregate,
         previousAggregate: dd.previousAggregate || null,
         ipRanges: (dd.aggregate.topIpRanges || []).map(e => ({ ...e, classification: classifyIpRange(e).tag })),
+        enforcementImpact: dd.impact || null,
+        newSenders: dd.newSenders || null,
         timeSeries: dd.timeSeries || [],
         forensicReports: (dd.forensicReports || []).map(({ rawHeaders, ...r }) => r)
       })),
@@ -716,6 +973,7 @@
     $("summary-cards").replaceChildren();
     hide($("period-info"));
     hide($("summary-section"));
+    hide($("new-senders-section"));
     hide($("fr-section"));
     hide($("issues-section"));
     hide($("btn-export"));
@@ -740,11 +998,13 @@
       safeHTML($("summary-cards"), buildStatCards(agg, results.previousAggregate || null));
       renderPieCharts(agg);
       show($("summary-section"));
+      renderNewSenders(results);
       show($("btn-export"));
       show($("btn-export-json"));
       if (results.domainDetails) {
         const pd = results.scanPeriodDays || 0;
-        for (const dd of results.domainDetails) renderDomainSection(dd, pd);
+        const newWindowDays = results.newSenders?.windowDays || 0;
+        for (const dd of results.domainDetails) renderDomainSection(dd, pd, newWindowDays);
         // ドメインが2つ以上あれば全展開/折りたたみボタンとフィルタを表示
         if (results.domainDetails.length >= 2) { show($("btn-toggle-all")); show($("domain-filter")); }
       }
@@ -776,6 +1036,11 @@
       renderResults(cached);
       showStatus(`${msg("statusComplete")} ${cached.ar.length} ${msg("arReports")}, ${cached.fr.length} ${msg("frReports")} (${msg("statusCached")})`);
     }
+    // 通知のクリックから開かれた場合は、すぐに最新の状態をスキャンする
+    if (location.hash === "#scan") {
+      history.replaceState(null, "", location.pathname);
+      if (settings.arFolderId || settings.frFolderId) runScan();
+    }
   };
 
   const showStatus = (text, isLoading = false) => {
@@ -784,11 +1049,16 @@
   };
 
   // スキャン中、background から送られる進捗を受け取りステータスに反映
+  // requestScan: 通知のクリックで既存のタブに戻ってきたとき、最新の状態を読み直す
   browser.runtime.onMessage.addListener((m) => {
-    if (!m || m.type !== "scanProgress") return;
+    if (!m) return;
+    if (m.type === "requestScan") { runScan(); return; }
+    if (m.type !== "scanProgress") return;
     const phase = m.phase === "forensic" ? msg("frReports") : msg("arReports");
-    const text = msg("statusScanningProgress")
+    let text = msg("statusScanningProgress")
       .replaceAll("#1", String(m.done)).replaceAll("#2", String(m.total)).replaceAll("#3", phase);
+    // 差分スキャンの内訳 (キャッシュから復元 / 新たに読み取り)
+    if (typeof m.cached === "number") text += ` — ${fmt("statusCacheBreakdown", num(m.cached), num(m.parsed))}`;
     showStatus(text, true);
   });
 
@@ -840,20 +1110,36 @@
     $("btn-toggle-all").textContent = allExpanded ? msg("btnCollapseAll") : msg("btnExpandAll");
   });
 
-  $("btn-scan").addEventListener("click", async () => {
+  // スキャン実行。noCache: true でキャッシュを使わず全メッセージを読み直す (フル再スキャン)
+  let scanning = false;
+  const runScan = async ({ noCache = false } = {}) => {
+    if (scanning) return;
+    scanning = true;
     $("btn-scan").disabled = true;
     showStatus(msg("statusScanning"), true);
     const days = parseInt($("period-select").value, 10);
     const since = days > 0 ? Date.now() - (days * 24 * 60 * 60 * 1000) : 0;
     try {
-      const results = await browser.runtime.sendMessage({ command: "scanReports", since, sinceDay: days });
-      if (results.error) { showStatus(`Error: ${results.error}`); $("btn-scan").disabled = false; return; }
+      const results = await browser.runtime.sendMessage({ command: "scanReports", since, sinceDay: days, noCache });
+      if (results.error) { showStatus(`Error: ${results.error}`); return; }
       renderResults(results);
       const e = results.errors.length;
-      showStatus(`${msg("statusComplete")} ${results.ar.length} ${msg("arReports")}, ${results.fr.length} ${msg("frReports")}${e > 0 ? ` (${e} ${msg("statusErrors")})` : ""}`);
+      let text = `${msg("statusComplete")} ${results.ar.length} ${msg("arReports")}, ${results.fr.length} ${msg("frReports")}${e > 0 ? ` (${e} ${msg("statusErrors")})` : ""}`;
+      const st = results.scanStats;
+      if (st) text += ` — ${fmt("statusCacheBreakdown", num(st.ar.cached + st.fr.cached), num(st.ar.parsed + st.fr.parsed))}`;
+      showStatus(text);
+      // キャッシュを使った場合だけ「フル再スキャン」を出す
+      if (st && st.ar.cached + st.fr.cached > 0) {
+        const btn = el("button", "drv-link-btn", msg("btnFullRescan"));
+        btn.type = "button";
+        btn.title = msg("fullRescanHint");
+        btn.addEventListener("click", () => runScan({ noCache: true }));
+        $("status-message").appendChild(btn);
+      }
     } catch (err) { showStatus(`Error: ${err.message}`); }
-    finally { $("btn-scan").disabled = false; }
-  });
+    finally { scanning = false; $("btn-scan").disabled = false; }
+  };
+  $("btn-scan").addEventListener("click", () => runScan());
 
   // =========================================================
   // 円グラフ3つ (Disposition は4区分)
@@ -876,14 +1162,14 @@
   // =========================================================
   // ドメイン別詳細セクション (折りたたみ + 健全度バッジ + アドバイス + 深掘り分析)
   // =========================================================
-  const renderDomainSection = (dd, periodDays) => {
+  const renderDomainSection = (dd, periodDays, newWindowDays) => {
     const agg = dd.aggregate;
     const section = document.createElement("div");
     section.className = "drv-domain-section";
     section.setAttribute("data-domain", dd.domain);
 
     const pol = dd.policy;
-    const policyStr = `p=${pol.p} sp=${pol.sp} adkim=${pol.adkim} aspf=${pol.aspf} pct=${pol.pct}${pol.np ? ` np=${pol.np}` : ""}${pol.fo !== "0" ? ` fo=${pol.fo}` : ""}`;
+    const policyStr = Analysis.formatPolicyLine(pol);
     const health = computeHealthBadge(agg, pol);
 
     const sectionId = `domain-${dd.domain.replace(/[^a-zA-Z0-9]/g, "_")}`;
@@ -900,6 +1186,9 @@
     // ポリシー推奨アドバイス
     html += buildPolicyAdvice(agg, pol);
 
+    // ポリシー強化の影響予測 (safeHTML の後で DOM を差し込む)
+    html += '<div data-slot="impact"></div>';
+
     // 8枠コンパクトカード (率ベースの前期比較付き) — 大サマリーと項目定義を共有
     const pa = dd.previousAggregate || null;
     html += '<div class="drv-card-grid-compact">';
@@ -913,7 +1202,7 @@
 
     // IP アドレス範囲テーブル (分類タグ付き)
     if (agg.topIpRanges?.length > 0)
-      html += `<div class="drv-domain-subsection"><div class="drv-domain-subtitle">${escapeHTML(msg("sectionTopIps"))}</div>${buildDetailedTable(msg("colIpRange"), agg.topIpRanges, true, true)}</div>`;
+      html += `<div class="drv-domain-subsection" data-slot="ip-table"><div class="drv-domain-subtitle">${escapeHTML(msg("sectionTopIps"))}</div>${buildDetailedTable(msg("colIpRange"), agg.topIpRanges, true, true)}</div>`;
 
     // レポーター別テーブル
     if (agg.topReporters?.length > 0)
@@ -921,7 +1210,7 @@
 
     // DKIM 署名分析
     if (agg.dkimSignatures?.length > 0)
-      html += `<div class="drv-domain-subsection"><div class="drv-domain-subtitle">${escapeHTML(msg("sectionDkimSignatures"))}</div>${buildDkimSignaturesTable(agg.dkimSignatures)}</div>`;
+      html += `<div class="drv-domain-subsection" data-slot="dkim-table"><div class="drv-domain-subtitle">${escapeHTML(msg("sectionDkimSignatures"))}</div>${buildDkimSignaturesTable(agg.dkimSignatures)}</div>`;
 
     // SPF ドメイン分析
     if (agg.spfDomains?.length > 0)
@@ -956,6 +1245,12 @@
     html += '</div></div></div>';
 
     safeHTML(section, html);
+
+    const impactPanel = buildImpactPanel(dd.impact, pol);
+    const impactSlot = section.querySelector('[data-slot="impact"]');
+    if (impactPanel) impactSlot.replaceWith(impactPanel); else impactSlot.remove();
+    decorateNewSenders(section, dd, newWindowDays);
+
     $("domains-container").appendChild(section);
 
     // 折りたたみイベント

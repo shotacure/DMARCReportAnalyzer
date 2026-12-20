@@ -5,6 +5,78 @@ All notable changes to **DMARC Report Analyzer** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-20
+
+### Changed
+- **Policy handling updated to RFC 9989 / RFC 9990** (DMARC and DMARC
+  aggregate reporting, May 2026, obsoleting RFC 7489 and RFC 9091):
+  - The `pct` tag was removed from DMARC. The advice that recommended
+    `pct=100` is replaced: a reported `pct` below 100 now explains that the
+    tag is obsolete — updated receivers ignore it, older ones may still apply
+    the policy to only that share — and recommends removing it (`t=y` for a
+    trial phase).
+  - The new test mode tag `t=y` (`<testing>` in reports) is recognised. The
+    advice explains that the policy is applied one level weaker
+    (`reject` → `quarantine`, `quarantine` → `none`) and recommends `t=n`
+    once reports look clean. While `t=y` is in effect the domain is no longer
+    described as fully protected, and the health badge is based on the
+    weakened policy.
+  - "Fully protected with p=reject" is no longer shown while `pct` is below 100.
+  - The per-domain policy line shows `pct=` only when a report carried it, and
+    `t=y` when test mode is on.
+- A missing `<pct>` is no longer treated as `pct=100`, and `<pct>0</pct>` is
+  no longer turned into 100.
+- Saving the folder selection in Settings no longer resets other stored
+  settings.
+- When reporters disagree on what they include, `testing` and `pct` (like
+  `np`) are taken from the most recent report that states them, so a mix of
+  old-format and new-format reports gives one consistent policy per domain.
+
+### Added
+- **Enforcement preview** — every domain that is not yet at full enforcement
+  shows what the next policy step would do, estimated from the reports in the
+  selected period: `p=none` → `quarantine`, `quarantine` → `reject`,
+  `t=y` → `t=n`, and the same for `sp=` when it differs from `p=`
+  (subdomain mail is counted separately). Mail that fails DMARC and would be
+  treated more strictly is split into:
+  - *known senders failing authentication* — the IP range also sends mail that
+    passes, so this is collateral damage to fix first; the ranges are listed
+    with their DKIM and SPF results;
+  - *authenticated as another domain* — DKIM or SPF passes, but not aligned
+    (a service without DKIM for the domain, or forwarded mail);
+  - *no valid authentication* — most likely spoofing; stopping it is the benefit;
+  - *exempted by receivers* — overrides such as `forwarded`, `mailing_list`,
+    `local_policy` (including ARC) and `trusted_forwarder`, which would
+    probably still be delivered.
+
+  The preview says when a domain looks safe to tighten, warns when the sample is
+  small, and is included in the CSV and JSON exports.
+- **New-sender detection** — IP ranges (and DKIM selectors that verify) seen
+  for the first time within the selected period, capped at the last 30 days,
+  get a **NEW** badge. New sources whose unauthenticated mail was delivered
+  are listed in a "New Senders" section at the top. First-seen dates are kept
+  locally, so a longer scan done once also serves later short scans. Nothing
+  is flagged for a domain until reports from before the window are known.
+- **Notification when a new report needs attention** (off by default) — with
+  the option enabled in Settings, reports arriving in the aggregate report
+  folder are analyzed right away and a Thunderbird notification is shown when
+  unauthenticated mail was delivered from a source that has never passed
+  DMARC. Notifications are combined into one, at most every 6 hours (once a
+  day when no new source is involved). Clicking it opens the dashboard and
+  rescans. The `notifications` permission is optional and requested only when
+  the option is turned on, so updating does not ask for a new permission.
+- **Incremental scan** — parsed reports are cached locally (IndexedDB) per
+  message, keyed by Message-ID and date, so a rescan only reads messages it has
+  not seen. Results are identical to a full scan. The scan status shows how
+  many messages came from the cache and how many were newly read, with a
+  "Full rescan" link; Settings shows the cache size and a "Clear cache" button.
+  The cache is bounded (20,000 messages / about 48 MB, oldest first), is
+  rebuilt automatically after an add-on update, and only stores messages that
+  were read without problems.
+- RFC 9990 aggregate reports (XML namespace `urn:ietf:params:xml:ns:dmarc-2.0`)
+  are parsed alongside the RFC 7489 format, including `<testing>` and
+  `<discovery_method>`.
+
 ## [1.1.4] - 2026-12-19
 
 ### Fixed
