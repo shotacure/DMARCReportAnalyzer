@@ -575,6 +575,9 @@
   "impactNoneNote": {
     "message": "#1=reject にした場合は、同じメールが迷惑メール扱いではなく拒否されます。"
   },
+  "impactNoChange": {
+    "message": "この期間のメールで、扱いが変わるものはありません。"
+  },
   "impactSourcesMore": {
     "message": "ほか IP アドレス範囲 #1 件"
   },

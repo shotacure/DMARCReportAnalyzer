@@ -5,6 +5,22 @@ All notable changes to **DMARC Report Analyzer** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-12-20
+
+### Changed
+- **Enforcement preview**: categories with no affected mail are no longer
+  listed. Previously "No valid authentication" was always shown, even as
+  "0 message(s)". When no mail at all would be treated differently, the panel
+  says so in one line instead, and the "with reject, the same messages would
+  be rejected" note is left out. CSV and JSON exports are unchanged and still
+  include the zero counts.
+
+### Notes
+- Added unit tests for the cache size limits (20,000 entries / about 48 MB,
+  pruned oldest-first to 90%, results over 2 MB not cached). The selection of
+  entries to remove is now a pure function so it can be tested without
+  IndexedDB; behaviour is unchanged.
+
 ## [1.2.0] - 2026-12-20
 
 ### Changed

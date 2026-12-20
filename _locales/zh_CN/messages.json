@@ -575,6 +575,9 @@
   "impactNoneNote": {
     "message": "With #1=reject, the same messages would be rejected instead of sent to spam."
   },
+  "impactNoChange": {
+    "message": "No mail in this period would be treated differently."
+  },
   "impactSourcesMore": {
     "message": "+#1 more IP range(s)"
   },

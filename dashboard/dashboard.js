@@ -196,17 +196,22 @@
     if (s.scope !== "all") box.appendChild(el("div", "drv-impact-note", msg(s.scope === "subdomain" ? "impactScopeSubNote" : "impactScopeDomainNote")));
     if (s.verdict === "nodata") return box;
 
-    // 巻き添え (直すべきもの) → 要確認 → 止まるのが利益 → 受信側が除外済み の順
+    // 巻き添え (直すべきもの) → 要確認 → 止まるのが利益 → 受信側が除外済み の順。
+    // 0 通の区分は行を出さない (CSV / JSON には 0 のまま出力する)
+    const affected = s.known.count + s.unaligned.count + s.unauth.count;
     if (s.known.count > 0)
       box.appendChild(impactRow("drv-impact-row-fix", "🔧", "impactKnownLabel", impactEffect(s.known, s.to), msg("impactKnownDesc"), s.known));
     if (s.unaligned.count > 0)
       box.appendChild(impactRow("drv-impact-row-review", "⚠️", "impactUnalignedLabel", impactEffect(s.unaligned, s.to), msg("impactUnalignedDesc"), s.unaligned));
-    box.appendChild(impactRow("drv-impact-row-benefit", "🛡️", "impactUnauthLabel", impactEffect(s.unauth, s.to), msg("impactUnauthDesc"), s.unauth));
+    if (s.unauth.count > 0)
+      box.appendChild(impactRow("drv-impact-row-benefit", "🛡️", "impactUnauthLabel", impactEffect(s.unauth, s.to), msg("impactUnauthDesc"), s.unauth));
+    // 扱いが変わるメールが 1 通も無いときは、その旨を 1 行で示す
+    if (affected === 0) box.appendChild(el("div", "drv-impact-note", msg("impactNoChange")));
     if (s.exempt.count > 0)
       box.appendChild(impactRow("drv-impact-row-info", "📨", "impactExemptLabel", num(s.exempt.count),
         fmt("impactExemptDesc", s.exempt.reasons.map(r => `${r.type}: ${num(r.count)}`).join(", ")), null));
-    // none → quarantine の対象は、reject にした場合に拒否されるメールと同じ
-    if (s.to === "quarantine" && s.via !== "t") box.appendChild(el("div", "drv-impact-note", fmt("impactNoneNote", s.via)));
+    // none → quarantine の対象は、reject にした場合に拒否されるメールと同じ (対象が無ければ出さない)
+    if (affected > 0 && s.to === "quarantine" && s.via !== "t") box.appendChild(el("div", "drv-impact-note", fmt("impactNoneNote", s.via)));
     return box;
   };
 

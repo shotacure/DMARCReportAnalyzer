@@ -175,8 +175,10 @@ test/
 ├─ analysis.test.js         Classification, policy-advice, enforcement-preview,
 │                            sender-history & notification-trigger tests
 ├─ parser.test.js           Aggregation accuracy & summary tests
-└─ scan_core.test.js        Cache format, cached-vs-full equivalence, dedup,
-                             period split & new-sender tests
+├─ scan_core.test.js        Cache format, cached-vs-full equivalence, dedup,
+│                            period split & new-sender tests
+└─ store.test.js            Cache size limits: pruning by count and size,
+                             oldest-first order, oversized results
 options/
 ├─ options.html             Settings page
 └─ options.js               Folder selection & persistence, notification opt-in
@@ -186,7 +188,7 @@ lib/
 └─ pako.min.js              GZIP decompression (user-provided)
 _locales/
 ├─ ar/  de/  en/  es/  fr/  it/  ja/  ko/  pt_BR/  ru/  zh_CN/  zh_TW/
-└─ (197 keys per locale, 12 languages)
+└─ (198 keys per locale, 12 languages)
 ```
 
 ### Processing Pipeline
